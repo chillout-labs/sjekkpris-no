@@ -1,0 +1,18 @@
+{
+  "renderer_commit": "b1e18b31e1c75401c3e8479bb948d6f85a7d9f38",
+  "candidate_archive_sha256": "3c182af540566db3fe4940064d011beda3023f0add086abc844e5467fc3f5376",
+  "files": {
+    "finish_candidate.py": {
+      "original_sha256": "5714dca494c426228718372a7cebf6ba43d8bc9288fdf12472fb6aedf28cc01a",
+      "handoff_sha256": "5714dca494c426228718372a7cebf6ba43d8bc9288fdf12472fb6aedf28cc01a"
+    },
+    "presentation_helpers.py": {
+      "original_sha256": "7b870eabd7672ca3a91525145344f25b1f033df30247b8ef2de430a44603049d",
+      "handoff_sha256": "7b870eabd7672ca3a91525145344f25b1f033df30247b8ef2de430a44603049d"
+    },
+    "probe.py": {
+      "original_sha256": "116655591ca34c1f4ee46e53b10318ac10a235936393889bc3a54d650d7f8660",
+      "handoff_sha256": "8db8cd8be2ded7357f01dcb896678e4f3bc7884f43a8423b62f0a21e654d283e"
+    }
+  }
+}
