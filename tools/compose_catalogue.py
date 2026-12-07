@@ -9,7 +9,7 @@ from beta_navigation import PLAN, adjust
 
 
 def catalogue(name):
-    return (name in {'index.html', 'search-index.json', 'robots.txt', 'sitemap.xml'}
+    return (name in {'index.html', 'search-index.json', 'robots.txt', 'sitemap.xml', 'catalogue-version.json'}
             or (name.startswith(('p/', 'k/', 'sok/')) and name.endswith('/index.html')))
 
 
@@ -26,6 +26,8 @@ def compose(core, baseline, baseline_site, received_site, output, scope, retirem
     received = core.inventory(received_site, scope, 'received-check')
     old = {f['path']: f for f in baseline['files']}
     incoming = {f['path']: f for f in received['files']}
+    if 'catalogue-version.json' in old and 'catalogue-version.json' not in incoming:
+        raise ValueError('publication receipt missing from received catalogue')
     for required in ('index.html', 'search-index.json', 'sok/index.html', 'k/index.html'):
         if required not in incoming:
             raise ValueError('incomplete received catalogue')

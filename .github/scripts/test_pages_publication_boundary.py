@@ -15,6 +15,7 @@ class PagesPublicationBoundary(unittest.TestCase):
         self.workflow = (ROOT / '.github/workflows/pages.yml').read_text('utf-8')
         self.active = '\n'.join(line for line in self.workflow.splitlines()
                                 if not line.lstrip().startswith('#'))
+        self.active, self.routine = self.active.split('\n  daily-catalogue:', 1)
 
     def test_only_explicit_owner_job_has_deploy_capability(self):
         jobs = self.active.split('\njobs:\n', 1)[1]
@@ -66,6 +67,22 @@ class PagesPublicationBoundary(unittest.TestCase):
         self.assertNotRegex(self.active, r'python\s+build\.py')
         self.assertNotIn('package_beta.py _site', self.active)
         self.assertNotIn('upload-artifact@', self.active)
+
+    def test_routine_publisher_is_activation_gated_and_uses_existing_environment(self):
+        for required in ("github.ref == 'refs/heads/main'", "vars.CATALOGUE_DAILY_ENABLED == 'true'",
+                         "github.event_name == 'schedule'", "inputs.daily_catalogue",
+                         "inputs.owner_release_plan == ''", "inputs.delivery_run_id == ''",
+                         'needs: test', 'environment:\n      name: github-pages-routine',
+                         'contents: read', 'actions: read', 'deployments: read',
+                         'ref: 44aeea158b79bfa7b8e4d9bbb124bab8edac15ce',
+                         'PAGES_EXPECTED_ARTIFACT_ID: ${{ steps.pages_artifact.outputs.artifact_id }}',
+                         'PAGES_EXPECTED_RUN_ID: ${{ github.run_id }}'):
+            self.assertIn(required,self.routine)
+        self.assertNotIn('contents: write',self.routine)
+        self.assertLess(self.routine.index('python -m tools.daily_pages recheck'),self.routine.index('upload-pages-artifact@'))
+        self.assertLess(self.routine.index('uses: ./.pages-deploy-action'),self.routine.index('python -m tools.daily_pages verify'))
+        self.assertNotIn('gh run rerun',self.routine)
+        self.assertNotRegex(self.routine,r'python\s+build\.py')
 
     def test_dispatch_still_requires_verified_synthetic_candidate(self):
         self.assertIn("if: github.event_name == 'workflow_dispatch' && inputs.delivery_run_id != ''", self.active)

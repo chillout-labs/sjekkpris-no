@@ -1,13 +1,19 @@
 name: Verify Pages candidate and approved owner release
 
 # Push and merge verify only. Explicit owner release is gated by github-pages.
-# No API rebuild, Core service impersonation, or automatic publication.
+# Routine catalogue publication is separately activation-gated below; no Core impersonation.
 
 on:
+  schedule:
+    - cron: "30 7 * * *"
   push:
     branches: [main]
   workflow_dispatch:
     inputs:
+      daily_catalogue:
+        description: "Run the activated fixed-scope daily catalogue path"
+        type: boolean
+        default: false
       owner_release_plan:
         description: 'Exact reviewed owner-release JSON; publication requires github-pages approval'
         type: string
@@ -225,3 +231,83 @@ jobs:
         env:
           PAGES_EXPECTED_ARTIFACT_ID: ${{ steps.pages_artifact.outputs.artifact_id }}
           PAGES_EXPECTED_RUN_ID: ${{ github.run_id }}
+
+  daily-catalogue:
+    if: github.ref == 'refs/heads/main' && vars.CATALOGUE_DAILY_ENABLED == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.daily_catalogue && inputs.owner_release_plan == '' && inputs.delivery_run_id == ''))
+    needs: test
+    environment:
+      name: github-pages-routine
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+      pages: write
+      id-token: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CHILLOUT_ORIGIN: ${{ vars.CHILLOUT_ORIGIN }}
+      CATALOGUE_HTTP_URL: ${{ vars.CATALOGUE_HTTP_URL }}
+      CATALOGUE_DAILY_ENABLED: ${{ vars.CATALOGUE_DAILY_ENABLED }}
+      CATALOGUE_PRESENTATION_SHA256: ${{ vars.CATALOGUE_PRESENTATION_SHA256 }}
+      CATALOGUE_RECONCILED_RUN_ID: ${{ vars.CATALOGUE_RECONCILED_RUN_ID }}
+      CATALOGUE_INDEXABLE: ${{ vars.CATALOGUE_INDEXABLE }}
+      PYTHONPATH: ${{ github.workspace }}/_core/src
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: chillout-labs/chillout-platform
+          ref: 44aeea158b79bfa7b8e4d9bbb124bab8edac15ce
+          path: _core
+          persist-credentials: false
+          token: ${{ secrets.CORE_REPOSITORY_READ_TOKEN || github.token }}
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12'
+      - name: Install existing HTTP receiver model dependency
+        run: pip install 'pydantic>=2.9,<3'
+      - name: Reconcile, receive current catalogue and render complete candidate
+        id: catalogue
+        env:
+          CHILLOUT_READ_KEY: ${{ secrets.CHILLOUT_READ_KEY }}
+          CATALOGUE_PRESENTATION_B64: ${{ secrets.CATALOGUE_PRESENTATION_B64 }}
+        run: python -m tools.daily_pages
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: steps.catalogue.outputs.ready == 'true'
+        with:
+          repository: actions/deploy-pages
+          ref: 368f82528645a54fb793d4d04e342629a3f51346
+          path: .pages-deploy-action
+          persist-credentials: false
+      - name: Bound the existing Pages artifact lookup
+        if: steps.catalogue.outputs.ready == 'true'
+        run: python .github/scripts/prepare_pages_lookup.py .pages-deploy-action
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d
+        if: steps.catalogue.outputs.ready == 'true'
+      - name: Recheck current catalogue, baseline and exact candidate bytes
+        if: steps.catalogue.outputs.ready == 'true'
+        env:
+          CHILLOUT_READ_KEY: ${{ secrets.CHILLOUT_READ_KEY }}
+        run: python -m tools.daily_pages recheck
+      # Retain the complete public baseline on no-op days as well.
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9
+        id: pages_artifact
+        with:
+          name: github-pages
+          path: _site
+          retention-days: 30
+      - name: Publish fixed-scope catalogue through ordinary Pages
+        if: steps.catalogue.outputs.ready == 'true'
+        id: deployment
+        uses: ./.pages-deploy-action
+        env:
+          PAGES_EXPECTED_ARTIFACT_ID: ${{ steps.pages_artifact.outputs.artifact_id }}
+          PAGES_EXPECTED_RUN_ID: ${{ github.run_id }}
+      - name: Verify served catalogue version
+        if: steps.catalogue.outputs.ready == 'true'
+        run: python -m tools.daily_pages verify

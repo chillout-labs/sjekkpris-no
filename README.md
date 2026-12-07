@@ -17,6 +17,16 @@ review window are checked before and after approval. See
 The description below documents the retained legacy renderer and its contracts;
 it is no longer an automatically executed publication path.
 
+## Daily fixed-scope catalogue integration (prepared, not activated)
+
+The existing workflow contains an explicitly activation-gated routine for the
+same 157 products. It reads Chillout's verified daily catalogue, reuses the
+renderer/compositor and current Pages baseline, and retains public version
+receipts. Push/merge alone still cannot publish. Current github-pages owner approval
+remains; a main-only github-pages-routine environment and unattended execution need the concrete administrator/F1 batch
+in [the daily job procedure](docs/DAILY-CATALOGUE-JOB.md). No per-day owner plan is
+fabricated. The legacy owner-release path remains available unchanged.
+
 ## How it works
 
 - `build.py` reads `GET /api/v1/properties/sjekkpris-no/catalogue` for the

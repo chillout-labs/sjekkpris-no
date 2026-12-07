@@ -117,5 +117,15 @@ class CompositionTests(unittest.TestCase):
         self.assertEqual(len(prepare(self.out, navigation_aliases=aliases)['product_routes']), 3)
 
 
+    def test_receipt_is_catalogue_owned_but_cannot_disappear(self):
+        write(self.old,'catalogue-version.json','{"fixture":"old"}')
+        self.base=VerifiedInventory.inventory(self.old,self.scope,'')
+        self.retire['baseline_tree_sha256']=self.base['tree_sha256']
+        with self.assertRaisesRegex(ValueError,'receipt missing'):
+            self.run_composition()
+        write(self.new,'catalogue-version.json','{"fixture":"new"}')
+        self.run_composition()
+        self.assertEqual((self.out/'catalogue-version.json').read_text(),'{"fixture":"new"}')
+
 if __name__ == '__main__':
     unittest.main()
