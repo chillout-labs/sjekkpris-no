@@ -62,3 +62,23 @@ class DailyPagesTests(unittest.TestCase):
             self.assertEqual(deployment_binding(),(1,10,'a'))
         with patch('tools.daily_pages.api',side_effect=api),patch.dict('os.environ',{'GITHUB_RUN_ID':'21'}):
             with self.assertRaisesRegex(ValueError,'deployment_active'):deployment_binding()
+
+    def test_manual_review_does_not_hide_failed_daily_run(self):
+        failed = dict(id=10, event='schedule', head_branch='main',
+                      status='completed', conclusion='failure')
+        review = dict(id=20, event='workflow_dispatch', head_branch='main',
+                      status='completed', conclusion='success')
+        jobs = dict(total_count=2, jobs=[
+            dict(name=name, status='completed', conclusion='skipped')
+            for name in ('daily-catalogue', 'publish-approved')])
+        with patch('tools.daily_pages.api', return_value=jobs) as read:
+            with self.assertRaisesRegex(ValueError, 'needs_reconciliation'):
+                reconcile_runs([failed, review], 30)
+            read.assert_called_once_with(
+                'repos/chillout-labs/sjekkpris-no/actions/runs/20/jobs?filter=latest&per_page=100')
+            reconcile_runs([failed, review], 30, '10')
+            with self.assertRaisesRegex(ValueError, 'needs_reconciliation'):
+                reconcile_runs([failed, review], 30, '20')
+        with patch('tools.daily_pages.api', return_value=dict(total_count=0, jobs=[])):
+            with self.assertRaisesRegex(ValueError, 'active_or_unknown'):
+                reconcile_runs([failed, review], 30)

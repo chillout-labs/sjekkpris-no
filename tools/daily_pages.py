@@ -58,7 +58,25 @@ def reconcile_runs(rows, current_id, reconciled_id=''):
              r['event'] in {'schedule', 'workflow_dispatch'} and r['head_branch'] == 'main']
     if not prior:
         return
-    latest = max(prior, key=lambda r: r['id'])
+    # A successful manual verification with both publishers skipped is not
+    # evidence that an earlier daily attempt was reconciled.
+    latest = None
+    for candidate in sorted(prior, key=lambda r: r['id'], reverse=True):
+        if candidate['event'] == 'workflow_dispatch' and candidate['status'] == 'completed' and candidate['conclusion'] == 'success':
+            result = api(f"repos/{REPO}/actions/runs/{candidate['id']}/jobs?filter=latest&per_page=100")
+            jobs = result.get('jobs', [])
+            publishers = [j for j in jobs if j.get('name') in {'daily-catalogue', 'publish-approved'}]
+            if (result.get('total_count') != len(jobs) or
+                    {j.get('name') for j in publishers} != {'daily-catalogue', 'publish-approved'} or
+                    len(publishers) != 2 or
+                    any(j.get('status') != 'completed' for j in publishers)):
+                raise ValueError('previous_pages_run_active_or_unknown')
+            if all(j.get('conclusion') == 'skipped' for j in publishers):
+                continue
+        latest = candidate
+        break
+    if latest is None:
+        return
     if latest['status'] != 'completed':
         raise ValueError('previous_pages_run_active_or_unknown')
     if latest['conclusion'] != 'success' and str(latest['id']) != reconciled_id:
