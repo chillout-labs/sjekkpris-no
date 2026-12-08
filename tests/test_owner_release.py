@@ -106,3 +106,15 @@ class ReadOnlyPreflight(unittest.TestCase):
             ):
                 release.main()
                 baseline.assert_called_once_with("example/property", 1)
+
+class BothPublicationPaths(unittest.TestCase):
+    def test_newer_routine_deployment_invalidates_old_owner_plan(self):
+        from unittest.mock import patch
+        from tools.owner_release import baseline
+        def api(path):
+            if 'environment=github-pages-routine' in path:return [{'id':20}]
+            if 'environment=github-pages' in path:return [{'id':10}]
+            return [{'state':'success'}]
+        with patch('tools.owner_release.api',side_effect=api):
+            with self.assertRaisesRegex(ValueError,'baseline_changed'):baseline('fixture/site',10)
+            baseline('fixture/site',20)

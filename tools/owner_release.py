@@ -49,7 +49,12 @@ def api(path):
 
 
 def baseline(repo, expected):
-    for dep in api(f"repos/{repo}/deployments?environment=github-pages&per_page=30"):
+    # Both paths publish the same site. Never approve rollback against an older
+    # owner-only deployment after a routine release has changed the baseline.
+    deployments = []
+    for environment in ("github-pages", "github-pages-routine"):
+        deployments.extend(api(f"repos/{repo}/deployments?environment={environment}&per_page=30"))
+    for dep in sorted(deployments, key=lambda row: row["id"], reverse=True):
         status = api(f"repos/{repo}/deployments/{dep['id']}/statuses?per_page=1")
         if status and status[0]["state"] == "success":
             if dep["id"] != expected:
