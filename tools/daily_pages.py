@@ -160,6 +160,7 @@ def download_baseline(root):
         if archive.namelist() != ['artifact.tar'] or archive.getinfo('artifact.tar').file_size > MAX:
             raise ValueError('baseline_artifact_layout')
         extract_site(archive.read('artifact.tar'), root / 'baseline')
+    print('daily_pages_phase=baseline_receipt', flush=True)
     served = read_served_receipt()
     receipt = root / 'baseline/catalogue-version.json'
     if (json.loads(receipt.read_text()) if receipt.exists() else None) != served:
@@ -169,6 +170,7 @@ def download_baseline(root):
 
 
 def channel_receiver(scope_path, root):
+    print('daily_pages_phase=receiver_import', flush=True)
     from chillout.catalogue_files import Scope, receive
     from chillout.http_catalogue import HttpCatalogue
     config = json.loads(scope_path.read_text())
@@ -176,6 +178,7 @@ def channel_receiver(scope_path, root):
     config['product_ids'] = tuple(config['product_ids'])
     scope = Scope(**config)
     def read():
+        print('daily_pages_phase=catalogue_read', flush=True)
         channel = HttpCatalogue(os.environ['CATALOGUE_HTTP_URL'],os.environ['CHILLOUT_READ_KEY'],limit=limit)
         try:
             channel.preflight()
@@ -191,6 +194,7 @@ def main():
             or os.environ['GITHUB_RUN_ATTEMPT'] != '1' or os.environ['CATALOGUE_DAILY_ENABLED'] != 'true'):
         raise ValueError('routine_main_activation_required')
     if sys.argv[1:] == ['recheck']:
+        print('daily_pages_phase=recheck', flush=True)
         saved = json.loads((root/'release.json').read_text())
         baseline(REPO,saved['baseline']['deployment_id'])
         if read_served_receipt() != saved['baseline']['served_receipt']:
@@ -203,6 +207,7 @@ def main():
             raise ValueError('candidate_changed_before_publication')
         return
     if sys.argv[1:] == ['verify']:
+        print('daily_pages_phase=verify', flush=True)
         saved = json.loads((root/'release.json').read_text())
         expected = json.loads(Path('_site/catalogue-version.json').read_text())
         if read_served_receipt() != expected:
@@ -211,15 +216,20 @@ def main():
         return
     if sys.argv[1:]:
         raise ValueError('job_arguments')
+    print('daily_pages_phase=reconcile', flush=True)
     rows = api(f'repos/{REPO}/actions/workflows/pages.yml/runs?branch=main&per_page=100')['workflow_runs']
     reconcile_runs(rows,int(os.environ['GITHUB_RUN_ID']),os.environ.get('CATALOGUE_RECONCILED_RUN_ID',''))
     root.mkdir(mode=0o700)
+    print('daily_pages_phase=presentation', flush=True)
     unpack_presentation(os.environ['CATALOGUE_PRESENTATION_B64'],os.environ['CATALOGUE_PRESENTATION_SHA256'],root/'presentation')
     os.environ['CATALOGUE_PRESENTATION_ROOT']=str(root/'presentation')
     os.environ['CATALOGUE_BASELINE_ROOT']=str(root/'baseline')
+    print('daily_pages_phase=baseline', flush=True)
     binding=download_baseline(root)
+    receive_catalogue = channel_receiver(root/'presentation/scope.json',root)
+    print('daily_pages_phase=receive_render', flush=True)
     result=run_once(root=root/'job',receiver=render_catalogue,
-                    receive_catalogue=channel_receiver(root/'presentation/scope.json',root),
+                    receive_catalogue=receive_catalogue,
                     published_receipt=read_served_receipt,expected_product_routes=expected_product_routes)
     ready=result['status']=='candidate_ready'
     if ready:

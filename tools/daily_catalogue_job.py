@@ -116,7 +116,10 @@ def read_served_receipt(*, opener=None):
         with opener.open(
             Request(
                 "https://sjekkpris.no/" + RECEIPT_NAME,
-                headers={"Cache-Control": "no-cache"},
+                headers={
+                    "Cache-Control": "no-cache",
+                    "User-Agent": "SjekkPris-Catalogue-Receipt/1.0 (+https://sjekkpris.no/)",
+                },
             ),
             timeout=30,
         ) as response:

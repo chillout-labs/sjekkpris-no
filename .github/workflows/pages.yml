@@ -270,7 +270,9 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install existing HTTP receiver model dependency
-        run: pip install 'pydantic>=2.9,<3'
+        run: |
+          pip install 'pydantic>=2.9,<3' 'httpx>=0.28,<0.29'
+          python -c 'from chillout.http_catalogue import HttpCatalogue'
       - name: Reconcile, receive current catalogue and render complete candidate
         id: catalogue
         env:

@@ -110,8 +110,15 @@ is checked after deploy. An unavailable receipt is an unknown publication outcom
 not a claim of rollback, and stops further automatic attempts until reconciled.
 Only the final public website artifact is uploaded. Scope, raw catalogue, private
 maps and private job receipts remain in RUNNER_TEMP; credentials are only passed
-to receive/recheck steps. The Python receiver requires pydantic>=2.9,<3 in addition
-to Python 3.12; the site renderer itself uses the standard library.
+to receive/recheck steps. The Python receiver requires pydantic>=2.9,<3 and httpx>=0.28,<0.29 in addition
+to Python 3.12; the site renderer itself uses the standard library. The workflow
+checks the pinned HTTP receiver import before reading any catalogue. Fixed
+`daily_pages_phase` labels identify the last entered phase without logging
+exception text, credentials, private paths or catalogue values. A receipt 403
+remains a hard failure, never an absent receipt; the fixed application User-Agent
+`SjekkPris-Catalogue-Receipt/1.0 (+https://sjekkpris.no/)` truthfully identifies
+the receipt reader, as recommended by Cloudflare’s error-1010 guidance.
+Redirect, proxy, retry and edge-rule behavior remain unchanged.
 
 ### One activation batch — not performed by this code change
 

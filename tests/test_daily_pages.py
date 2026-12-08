@@ -1,4 +1,5 @@
 import base64
+from contextlib import redirect_stdout
 import hashlib
 import io
 import json
@@ -82,3 +83,34 @@ class DailyPagesTests(unittest.TestCase):
         with patch('tools.daily_pages.api', return_value=dict(total_count=0, jobs=[])):
             with self.assertRaisesRegex(ValueError, 'active_or_unknown'):
                 reconcile_runs([failed, review], 30)
+
+    def test_baseline_failure_logs_fixed_phase_and_never_starts_catalogue(self):
+        from tools.daily_pages import main
+
+        with tempfile.TemporaryDirectory() as directory:
+            env = dict(RUNNER_TEMP=directory,
+                       GITHUB_REPOSITORY='chillout-labs/sjekkpris-no',
+                       GITHUB_REF='refs/heads/main', GITHUB_RUN_ATTEMPT='1',
+                       GITHUB_RUN_ID='30', CATALOGUE_DAILY_ENABLED='true',
+                       CATALOGUE_PRESENTATION_B64='private-fixture',
+                       CATALOGUE_PRESENTATION_SHA256='private-hash')
+            output = io.StringIO()
+            with (patch.dict('os.environ', env),
+                  patch('sys.argv', ['daily_pages']),
+                  patch('tools.daily_pages.api', return_value={'workflow_runs': []}),
+                  patch('tools.daily_pages.unpack_presentation'),
+                  patch('tools.daily_pages.download_baseline',
+                        side_effect=ValueError('private-fixture-error')),
+                  patch('tools.daily_pages.channel_receiver') as receiver,
+                  patch('tools.daily_pages.run_once') as render,
+                  redirect_stdout(output)):
+                with self.assertRaises(ValueError):
+                    main()
+            receiver.assert_not_called()
+            render.assert_not_called()
+            self.assertEqual(output.getvalue().splitlines(), [
+                'daily_pages_phase=reconcile',
+                'daily_pages_phase=presentation',
+                'daily_pages_phase=baseline'])
+            self.assertNotIn('private', output.getvalue())
+            self.assertFalse((Path(directory)/'sjekkpris-daily/release.json').exists())
