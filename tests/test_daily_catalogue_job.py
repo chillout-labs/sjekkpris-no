@@ -218,6 +218,11 @@ class CatalogueJobTests(unittest.TestCase):
                     == "https://sjekkpris.no/catalogue-version.json"
                 )
                 assert not self_request.has_header("Authorization") and timeout == 30
+                assert self_request.get_method() == "GET"
+                assert self_request.get_header("User-agent") == (
+                    "SjekkPris-Catalogue-Receipt/1.0 (+https://sjekkpris.no/)"
+                )
+                assert self_request.get_header("Cache-control") == "no-cache"
                 response = io.BytesIO(json.dumps(expected).encode())
                 response.status = 200
                 return response
@@ -252,7 +257,7 @@ class CatalogueJobTests(unittest.TestCase):
             self.assertFalse((root / "job/candidate.json").exists())
             self.assertFalse((root / "job/site-exp_fixture").exists())
 
-    def test_served_receipt_404_is_initial_but_redirect_is_not_retried(self):
+    def test_served_receipt_404_is_initial_but_denials_are_not_retried(self):
         from urllib.error import HTTPError
 
         from tools.daily_catalogue_job import read_served_receipt
@@ -268,8 +273,10 @@ class CatalogueJobTests(unittest.TestCase):
         opener.status = 404
         self.assertIsNone(read_served_receipt(opener=opener))
         self.assertEqual(opener.calls, 1)
-        opener = Opener()
-        opener.status = 302
-        with self.assertRaisesRegex(ValueError, "receipt_unavailable"):
-            read_served_receipt(opener=opener)
-        self.assertEqual(opener.calls, 1)
+        for status in (302, 403):
+            with self.subTest(status=status):
+                opener = Opener()
+                opener.status = status
+                with self.assertRaisesRegex(ValueError, "receipt_unavailable"):
+                    read_served_receipt(opener=opener)
+                self.assertEqual(opener.calls, 1)
