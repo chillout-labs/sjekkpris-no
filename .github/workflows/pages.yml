@@ -262,7 +262,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: chillout-labs/chillout-platform
-          ref: 71819922b5ddea6545d79dea343ff96586235cc0
+          ref: 2965ca914b4b477e6e2aac0600d0b7326df8cf5f
           path: _core
           persist-credentials: false
           token: ${{ secrets.CORE_REPOSITORY_READ_TOKEN || github.token }}
