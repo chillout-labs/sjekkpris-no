@@ -74,7 +74,7 @@ class PagesPublicationBoundary(unittest.TestCase):
                          "inputs.owner_release_plan == ''", "inputs.delivery_run_id == ''",
                          'needs: test', 'environment:\n      name: github-pages-routine',
                          'contents: read', 'actions: read', 'deployments: read',
-                         'ref: 2965ca914b4b477e6e2aac0600d0b7326df8cf5f',
+                         'ref: 369bc5bd5b781f1566e81a55ccc5a850ac4ad679',
                          'PAGES_EXPECTED_ARTIFACT_ID: ${{ steps.pages_artifact.outputs.artifact_id }}',
                          'PAGES_EXPECTED_RUN_ID: ${{ github.run_id }}'):
             self.assertIn(required,self.routine)
