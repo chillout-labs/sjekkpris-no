@@ -1,4 +1,4 @@
-"""Existing 157 renderer/compositor adapted to verified daily input; no HTTP or deploy."""
+"""Existing renderer/compositor adapted to verified daily input; no HTTP or deploy."""
 import hashlib,json,os,re,shutil,socket,sys,tempfile,time
 from pathlib import Path
 from html import escape
@@ -7,6 +7,7 @@ sys.path[:0]=[str(ROOT),str(ROOT/'tools'),str(ROOT/'tools/catalogue157')]
 import build,category_catalog,delivery_candidate,compose_catalogue
 from probe import FileCatalogue
 from presentation_helpers import _schema,_clean
+from tools.daily_catalogue_receiver import product_scope_count
 
 def render(catalogue_path, site_path, maps, baseline_path, *, indexable=False):
  maps=Path(maps)
@@ -20,12 +21,13 @@ def render(catalogue_path, site_path, maps, baseline_path, *, indexable=False):
  socket.socket=socket.create_connection=blocked
  client=FileCatalogue(json.loads(raw),current_offers=True)
  products=json.loads((maps/'products.json').read_text())['products']
+ count=product_scope_count(products,json.loads((maps/'scope.json').read_text())['product_ids'])
  categories=json.loads((maps/'categories.json').read_text())['categories']
  pm={(r['namespace'],r['local_slug']):r for r in products};cm={r['category_id']:r for r in categories}
- assert set(pm)==set(client.products) and len(pm)==157
+ assert set(pm)==set(client.products) and len(pm)==count
  assert len(pm)==len(products) and len(cm)==len(categories)
  assert all(re.fullmatch(r'/p/[a-z0-9-]+/', r['registered_url']) for r in products)
- assert len({r['registered_url'] for r in products})==157
+ assert len({r['registered_url'] for r in products})==count
  assert all(re.fullmatch(r'/k/[a-z0-9-]+/', r['registered_url']) for r in categories)
  for card in client.catalogue['products']:card['local_name']=pm[(card['namespace'],card['local_slug'])]['approved_display_name']
  for key,detail in client.products.items():detail['identity']['local_name']=pm[key]['approved_display_name']
@@ -83,7 +85,7 @@ def render(catalogue_path, site_path, maps, baseline_path, *, indexable=False):
  urls=sorted(set(seo['product_routes'])|set(seo['category_routes']))
  (out/'sitemap.xml').write_text('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+''.join('<url><loc>https://sjekkpris.no'+u+'</loc></url>' for u in urls)+'</urlset>')
  final=Inventory.inventory(out,scope,'candidate');delivery_candidate.preservation(baseline,final,navigation_aliases=aliases)
- index=json.loads((out/'search-index.json').read_text());assert len(index)==157
+ index=json.loads((out/'search-index.json').read_text());assert len(index)==count
  assert set(seo['product_routes'])==set(byurl)
  assert set(seo['category_routes'])=={r['registered_url'] for r in categories}
  for row in products:

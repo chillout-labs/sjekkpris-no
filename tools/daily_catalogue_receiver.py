@@ -9,23 +9,37 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def product_scope_count(rows, product_ids):
+    """Bind map cardinality to the explicit private scope, never the payload."""
+    mapped_ids = [r['product_id'] for r in rows]
+    if (not product_ids or not all(isinstance(i, str) and i for i in product_ids)
+            or not all(isinstance(i, str) and i for i in mapped_ids)
+            or len(set(product_ids)) != len(product_ids)
+            or len(set(mapped_ids)) != len(mapped_ids)
+            or set(product_ids) != set(mapped_ids)):
+        raise ValueError('presentation_product_scope')
+    return len(product_ids)
+
+
 def maps():
     root = Path(os.environ['CATALOGUE_PRESENTATION_ROOT'])
     rows = json.loads((root / 'products.json').read_text())['products']
+    product_scope_count(rows, json.loads((root / 'scope.json').read_text())['product_ids'])
     return rows
 
 
 def expected_product_routes(payload):
     rows = maps()
+    count = len(rows)
     identities = {(r['namespace'], r['local_slug']) for r in rows}
     actual = [(p['identity']['namespace'], p['identity']['local_slug'])
               for p in payload['locales']['nb']['products']]
     if (payload['property_id'] != 'sjekkpris-no' or payload['environment'] != 'test'
-            or set(payload['locales']) != {'nb'} or len(actual) != 157
-            or len(identities) != 157 or set(actual) != identities):
+            or set(payload['locales']) != {'nb'} or len(actual) != count
+            or len(identities) != count or set(actual) != identities):
         raise ValueError('registered_product_scope_changed')
     routes = {r['registered_url'] for r in rows}
-    if len(routes) != 157:
+    if len(routes) != count:
         raise ValueError('registered_product_routes_duplicate')
     return routes
 

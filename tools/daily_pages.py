@@ -18,7 +18,7 @@ import zlib
 from pathlib import Path, PurePosixPath
 
 from tools.daily_catalogue_job import read_served_receipt, run_once, inventory
-from tools.daily_catalogue_receiver import render_catalogue, expected_product_routes
+from tools.daily_catalogue_receiver import render_catalogue, expected_product_routes, product_scope_count
 from tools.owner_release import api, baseline
 
 REPO = 'chillout-labs/sjekkpris-no'
@@ -43,9 +43,7 @@ def unpack_presentation(encoded, expected, destination):
                 'sjekkpris-no', 'test', 'nb'):
             raise ValueError('presentation_scope')
     scope = document['scope.json']
-    if (len(scope['product_ids']) != 157 or len(set(scope['product_ids'])) != 157
-            or set(scope['product_ids']) != {p['product_id'] for p in document['products.json']['products']}):
-        raise ValueError('presentation_product_scope')
+    product_scope_count(document['products.json']['products'], scope['product_ids'])
     destination.mkdir(mode=0o700)
     for name, value in document.items():
         p = destination / name
