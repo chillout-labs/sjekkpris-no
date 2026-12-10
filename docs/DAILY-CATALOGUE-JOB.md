@@ -202,8 +202,8 @@ checkpoints. The public reader accepts both exact receipt schemas; existing HTTP
 anti-rollback, no-op and second-read checks remain. The v1 source hash still hashes
 the original source_run UTF-8 string directly.
 
-Activation requires the separately reviewed Chillout receiver commit to replace
-the existing workflow checkout pin: the original 44a receiver rejects v2.
+The workflow pins Chillout receiver 71819922b5ddea6545d79dea343ff96586235cc0
+for v1/v2 descriptor validation; the original 44a receiver rejected v2.
 Website support alone is not evidence of an installed receiver, expanded product
 scope, a live multi-feed delivery or publication. The declared presentation maps
 and scope remain authoritative for the complete product set.
