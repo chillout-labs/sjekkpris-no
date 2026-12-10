@@ -72,6 +72,32 @@ def checkpoint(path, document):
 
 RECEIPT_NAME = "catalogue-version.json"
 RECEIPT_VERSION = "sjekkpris.catalogue-publication.v1"
+RECEIPT_VERSION_MULTI = "sjekkpris.catalogue-publication.v2"
+DESCRIPTOR_VERSION_MULTI = "chillout.catalogue-files.v2"
+
+
+def source_metadata(metadata):
+    """Use the verified descriptor's explicit source contract, never payload guesses."""
+    version = metadata.get("version", "chillout.catalogue-files.v1")
+    if version == DESCRIPTOR_VERSION_MULTI:
+        runs = metadata.get("source_runs")
+        if (
+            "source_run" in metadata
+            or not isinstance(runs, dict)
+            or not runs
+            or any(not isinstance(k, str) or not k
+                   or not isinstance(v, str) or not v for k, v in runs.items())
+        ):
+            raise ValueError("catalogue_job_source_metadata_invalid")
+        return {"source_runs": dict(runs)}
+    if (
+        version != "chillout.catalogue-files.v1"
+        or "source_runs" in metadata
+        or not isinstance(metadata.get("source_run"), str)
+        or not metadata["source_run"]
+    ):
+        raise ValueError("catalogue_job_source_metadata_invalid")
+    return {"source_run": metadata["source_run"]}
 
 
 def version_key(metadata):
@@ -81,21 +107,29 @@ def version_key(metadata):
             "export_id",
             "revision",
             "delivery_revision",
-            "source_run",
             "payload_sha256",
         )
     }
+    value.update(source_metadata(metadata))
+    if "source_runs" in value:
+        value["version"] = DESCRIPTOR_VERSION_MULTI
     return hashlib.sha256(
         json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
 
 
 def publication_receipt(metadata):
+    source = source_metadata(metadata)
+    multiple = "source_runs" in source
+    source_bytes = (
+        json.dumps(source["source_runs"], sort_keys=True, separators=(",", ":")).encode()
+        if multiple else source["source_run"].encode()
+    )
     return {
-        "version": RECEIPT_VERSION,
+        "version": RECEIPT_VERSION_MULTI if multiple else RECEIPT_VERSION,
         "catalogue_version_sha256": version_key(metadata),
         "payload_sha256": metadata["payload_sha256"],
-        "source_sha256": hashlib.sha256(metadata["source_run"].encode()).hexdigest(),
+        "source_sha256": hashlib.sha256(source_bytes).hexdigest(),
         "evaluated_at": metadata["evaluated_at"],
         "delivery_revision": metadata["delivery_revision"],
     }
@@ -144,7 +178,7 @@ def read_served_receipt(*, opener=None):
             "evaluated_at",
             "delivery_revision",
         }
-        or value["version"] != RECEIPT_VERSION
+        or value["version"] not in (RECEIPT_VERSION, RECEIPT_VERSION_MULTI)
         or any(
             not isinstance(value[k], str) or not re.fullmatch("[a-f0-9]{64}", value[k])
             for k in ("catalogue_version_sha256", "payload_sha256", "source_sha256")
@@ -181,7 +215,7 @@ def run_once(*, root, receiver, receive_catalogue, published_receipt=lambda: Non
             result = {
                 "status": "already_published",
                 "seconds": time.monotonic() - start,
-                "source_run": metadata["source_run"],
+                **source_metadata(metadata),
                 "catalogue_version_sha256": key,
                 "published": False,
                 "existing_publication_verified": True,
@@ -198,7 +232,7 @@ def run_once(*, root, receiver, receive_catalogue, published_receipt=lambda: Non
             observed = prior | {
                 "status": "unchanged",
                 "seconds": time.monotonic() - start,
-                "source_run": metadata["source_run"],
+                **source_metadata(metadata),
                 "evaluated_at": metadata["evaluated_at"],
                 "catalogue_delivery_revision": metadata["delivery_revision"],
                 "last_checked_at": datetime.now(UTC).isoformat(),
@@ -240,7 +274,7 @@ def run_once(*, root, receiver, receive_catalogue, published_receipt=lambda: Non
             "payload_sha256": version,
             "catalogue_version_sha256": key,
             "export_id": metadata["export_id"],
-            "source_run": metadata["source_run"],
+            **source_metadata(metadata),
             "evaluated_at": metadata["evaluated_at"],
             "catalogue_delivery_revision": metadata["delivery_revision"],
             "site": output.name,

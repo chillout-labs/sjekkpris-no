@@ -177,3 +177,33 @@ The prepared private presentation configuration has compressed SHA-256
 07ae789b5c673b3e74d068cdf1625ec0416283ce3b491cbc52a0ace6e834ace0
 and is supplied privately to the owner. No private product identifiers, raw
 catalogue or access credentials were committed in this repository.
+
+
+## Explicit multi-feed provenance
+
+The website accepts the existing `chillout.catalogue-files.v1` descriptor with
+`source_run` unchanged. A `chillout.catalogue-files.v2` descriptor instead requires
+a non-empty `source_runs` object mapping feed IDs to import-run IDs; both keys and
+values must be non-empty strings, and `source_run` must be absent. The shared
+Chillout receiver validates the complete descriptor before the website consumes
+it. No source identity is inferred from product payloads.
+
+For v1, the version key remains the SHA-256 of the existing compact sorted JSON
+object containing export_id, revision, delivery_revision, source_run and
+payload_sha256. For v2, replace source_run with source_runs and add
+version="chillout.catalogue-files.v2". JSON uses sort_keys=True,
+separators=(",", ":"), ensure_ascii=True, then UTF-8 encoding. Source-map ordering
+does not change the key, but any feed or run change does.
+
+The public v2 receipt retains the same six fields as v1 and uses
+version="sjekkpris.catalogue-publication.v2". Its source_sha256 hashes the source_runs
+object using the same JSON encoding. Feed/run identifiers stay in private job
+checkpoints. The public reader accepts both exact receipt schemas; existing HTTP,
+anti-rollback, no-op and second-read checks remain. The v1 source hash still hashes
+the original source_run UTF-8 string directly.
+
+The workflow pins Chillout receiver 71819922b5ddea6545d79dea343ff96586235cc0
+for v1/v2 descriptor validation; the original 44a receiver rejected v2.
+Website support alone is not evidence of an installed receiver, expanded product
+scope, a live multi-feed delivery or publication. The declared presentation maps
+and scope remain authoritative for the complete product set.
