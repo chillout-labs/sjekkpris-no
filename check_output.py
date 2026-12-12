@@ -29,7 +29,7 @@ CLICKOUT_LINK = re.compile(r"https://sjekkpris\.no/go/tgt_[0-9A-HJKMNP-TV-Z]{26}
 
 
 def forbidden() -> dict[str, str]:
-    rules = {"read key prefix": "apk_", "platform product id": "prd_", "clickout path": "/go/"}
+    rules = {"read key prefix": "apk_", "feed key prefix": "afk_", "platform product id": "prd_", "clickout path": "/go/"}
     key = os.environ.get("CHILLOUT_READ_KEY", "")
     if key:
         rules["read key"] = key
