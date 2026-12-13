@@ -10,6 +10,10 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      source_feed_probe:
+        description: 'Receive one private source feed; no catalogue build or publication'
+        type: boolean
+        default: false
       daily_catalogue:
         description: "Run the activated fixed-scope daily catalogue path"
         type: boolean
@@ -78,7 +82,7 @@ jobs:
       - run: python -m unittest discover -s tests -v
 
   delivery-candidate:
-    if: github.event_name == 'workflow_dispatch' && inputs.delivery_run_id != ''
+    if: github.event_name == 'workflow_dispatch' && inputs.delivery_run_id != '' && !inputs.source_feed_probe
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -162,7 +166,7 @@ jobs:
 
 
   owner-release-check:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.owner_release_plan != '' && inputs.delivery_run_id == '' && github.run_attempt == 1
+    if: github.event_name == 'workflow_dispatch' && !inputs.source_feed_probe && github.ref == 'refs/heads/main' && inputs.owner_release_plan != '' && inputs.delivery_run_id == '' && github.run_attempt == 1
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -185,7 +189,7 @@ jobs:
         run: python -m tools.owner_release
 
   publish-approved:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.owner_release_plan != '' && inputs.delivery_run_id == '' && github.run_attempt == 1
+    if: github.event_name == 'workflow_dispatch' && !inputs.source_feed_probe && github.ref == 'refs/heads/main' && inputs.owner_release_plan != '' && inputs.delivery_run_id == '' && github.run_attempt == 1
     needs: owner-release-check
     environment:
       name: github-pages
@@ -233,7 +237,7 @@ jobs:
           PAGES_EXPECTED_RUN_ID: ${{ github.run_id }}
 
   daily-catalogue:
-    if: github.ref == 'refs/heads/main' && vars.CATALOGUE_DAILY_ENABLED == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.daily_catalogue && inputs.owner_release_plan == '' && inputs.delivery_run_id == ''))
+    if: github.ref == 'refs/heads/main' && vars.CATALOGUE_DAILY_ENABLED == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.daily_catalogue && !inputs.source_feed_probe && inputs.owner_release_plan == '' && inputs.delivery_run_id == ''))
     needs: test
     environment:
       name: github-pages-routine
@@ -313,3 +317,42 @@ jobs:
       - name: Verify served catalogue version
         if: steps.catalogue.outputs.ready == 'true'
         run: python -m tools.daily_pages verify
+
+  source-feed-probe:
+    # Explicit one-shot private receive only; never joins the Pages pipeline.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && inputs.source_feed_probe && !inputs.daily_catalogue && inputs.owner_release_plan == '' && inputs.delivery_run_id == '' && vars.SOURCE_FEED_PROBE_ENABLED == 'true'
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: chillout-labs/chillout-platform
+          ref: b01c73d6691b369002e96a6a0e008189ee057939
+          path: _source_receiver
+          persist-credentials: false
+          token: ${{ secrets.CORE_REPOSITORY_READ_TOKEN }}
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12'
+      - name: Install source receiver HTTP dependency
+        run: pip install 'httpx>=0.28,<0.29'
+      - name: Receive and validate private source observations only
+        working-directory: _source_receiver
+        env:
+          CHILLOUT_SOURCE_FEED_KEY: ${{ secrets.CHILLOUT_SOURCE_FEED_KEY }}
+          CHILLOUT_ORIGIN: ${{ vars.CHILLOUT_ORIGIN }}
+          PYTHONPATH: ${{ github.workspace }}/_source_receiver/src
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          checkpoint_dir="$(mktemp -d "$RUNNER_TEMP/source-feed-probe.XXXXXX")"
+          trap 'rm -rf -- "$checkpoint_dir"' EXIT
+          python -m tools.receive_standard_feed \
+            --url "${CHILLOUT_ORIGIN%/}/api/v1/properties/sjekkpris-no/feeds/owlet/normalized" \
+            --property sjekkpris-no --feed owlet \
+            --destination "$checkpoint_dir/source.json"
+      # No artifact/cache upload, output payload, renderer, compose or publication.
