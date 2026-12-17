@@ -63,6 +63,19 @@ class GoldPresentationTests(unittest.TestCase):
                 if p.is_file():
                     self.assertEqual(p.read_bytes(), (b/p.relative_to(a)).read_bytes())
 
+    def test_unenriched_build_preserves_preview_wrapper_call_contract(self):
+        original = build.product_body
+
+        def preview_product(product, body, **kwargs):
+            self.assertNotIn('presentation', kwargs)
+            return original(product, body, **kwargs, presentation={'summary': 'Preview fixture'})
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(build, 'product_body', preview_product):
+            for presentations in (None, {}):
+                out = Path(tmp) / 'preview'
+                self.assertEqual(self.render(out, presentations), 2)
+                self.assertIn('Preview fixture', (out / 'p/catalogue/fixture-lamp/index.html').read_text())
+
     def test_no_offer_product_cannot_gain_purchase_link_from_enrichment(self):
         with tempfile.TemporaryDirectory() as tmp:
             out=Path(tmp)/'site'

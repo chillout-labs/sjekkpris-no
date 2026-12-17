@@ -1720,8 +1720,9 @@ def build(client: Chillout, out: Path, *, base: str, noindex: bool, presentation
         target = out / "p" / ns / slug
         target.mkdir(parents=True, exist_ok=True)
         title = f"{product.get('local_name') or slug} – SjekkPris.no"
+        presentation_args = {'presentation': prepared[key]} if key in prepared else {}
         (target / "index.html").write_text(
-            page(title, product_body(product, body, base=base, breadcrumbs=category_links(product,categories,base), presentation=prepared.get(key)), base=base, noindex=noindex, category_nav=navigation),
+            page(title, product_body(product, body, base=base, breadcrumbs=category_links(product,categories,base), **presentation_args), base=base, noindex=noindex, category_nav=navigation),
             encoding="utf-8",
         )
     (out / "404.html").write_text(
