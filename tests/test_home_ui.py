@@ -48,6 +48,38 @@ class HomeUITest(unittest.TestCase):
         self.assertEqual(html.count('class="sp-example"'), 1)
         self.assertIn('>1 produkt</span>', html)
 
+    def test_homepage_limits_cards_without_reordering_or_mutating_catalogue(self):
+        products = []
+        for number in range(13):
+            product = copy.deepcopy(INDEX['products'][0])
+            product.update(local_slug=f'fixture-{number}', local_name=f'Fixture {number}')
+            products.append(product)
+        before = copy.deepcopy(products)
+        html = self.render(products)
+        # Example suggestions are separate from cards and may reference later items.
+        card_html = html.split('<section class="sp-catalogue"', 1)[1].split('</section>', 1)[0]
+        self.assertEqual(card_html.count('<article class="sp-product-card">'), 10)
+        self.assertNotIn('fixture-10/', card_html)
+        self.assertLess(card_html.index('fixture-0/'), card_html.index('fixture-9/'))
+        self.assertIn('>13 produkter</span>', card_html)
+        self.assertEqual(products, before)
+
+    def test_homepage_limit_does_not_truncate_search_index_or_listing(self):
+        import tempfile
+        import json
+        from pathlib import Path
+        from home_release import write_home
+        products = []
+        for number in range(13):
+            product = copy.deepcopy(INDEX['products'][0])
+            product.update(local_slug=f'fixture-{number}', local_name=f'Fixture {number}')
+            products.append(product)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            write_home(products, out, base='/', noindex=True, day=build.day, segment=build.segment)
+            self.assertEqual(len(json.loads((out / 'search-index.json').read_text())), 13)
+            self.assertEqual((out / 'search/index.html').read_text().count('<article class="sp-product-card">'), 13)
+
     def test_empty_catalogue_keeps_search_but_has_no_placeholder_products(self):
         html = self.render([])
         self.assertIn('Ingen produkter er publisert ennå.', html)
