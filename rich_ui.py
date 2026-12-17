@@ -6,6 +6,7 @@ fixtures live exclusively in tools/preview_design.py until a data adapter exists
 from html import escape as e
 import json
 from catalogue_media import image_markup
+from gold_presentation import render_sources
 
 
 def attributes(items):
@@ -71,7 +72,8 @@ def product_parts(data):
             'gallery':gallery(data.get('gallery',[])), 'history':history(data.get('history',[])),
             'about':f'<p>{e(data["about"])}</p>' if data.get('about') else '',
             'specs': '<dl class="sp-specs">'+''.join(f'<div><dt>{e(k)}</dt><dd>{e(v)}</dd></div>' for k,v in data['specs'])+'</dl>' if data.get('specs') else '',
-            'use_cases':use_cases(data.get('use_cases',[])), 'extra':knowledge(data)}
+            'use_cases':use_cases(data.get('use_cases',[])), 'extra':knowledge(data),
+            'sources':render_sources(data.get('source_notes',()))}
 
 
 def product_rail(title,cards,href):
