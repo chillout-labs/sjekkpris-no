@@ -27,7 +27,7 @@ def render_product_card(product, *, base, money, day, segment, attributes=()):
     count = int(product.get('offer_count') or 0)
     attribute_html = ''.join(f'<div><dt class="sp-sr">{escape(label)}</dt><dd>{escape(value)}</dd></div>' for label,value in attributes if label and value)
     attribute_html = f'<dl class="sp-card-attributes">{attribute_html}</dl>' if attribute_html else ''
-    offer_text = ('1 tilbud' if count == 1 else f'{count} tilbud') if count else 'Se produkt'
+    offer_text = ('1 tilbud' if count == 1 else f'{count} tilbud') if count else 'Ingen aktive tilbud'
     return (
         f'<li data-result data-name="{escape(name, quote=True)}" data-price="{product.get("lowest_item_price", {}).get("minor", "") if product.get("lowest_item_price") else ""}" data-brand="{escape(product.get("local_brand") or "", quote=True)}"><article class="sp-product-card"><a href="{href}">'
         f'{card_image(product)}'
@@ -37,7 +37,7 @@ def render_product_card(product, *, base, money, day, segment, attributes=()):
         + attribute_html
         + (f'<p class="sp-card-price-label">Laveste varepris</p><p class="sp-card-price">{escape(price)}</p><p class="sp-card-shipping">Frakt kan komme i tillegg</p>'
            if price else '<p class="sp-card-no-price">Ingen pris tilgjengelig</p>')
-        + f'<div class="sp-card-bottom"><span>{offer_text}</span>{ui_icon("arrow")}</div>'
+        + f'<div class="sp-card-bottom"><span>{offer_text}</span><span class="sp-card-action">Se produkt</span></div>'
         + (f'<p class="sp-card-confirmed">Pris bekreftet {escape(confirmed)}</p>' if price and confirmed else '')
         + '</a></article></li>'
     )
@@ -45,7 +45,8 @@ def render_product_card(product, *, base, money, day, segment, attributes=()):
 
 def render_home(products, *, base, money, day, segment, category_links=()):
     category_section = ('<section class="sp-home-categories" aria-labelledby="home-categories-title"><div class="sp-catalogue-heading"><h2 id="home-categories-title">Utforsk kategorier</h2><a class="sp-see-all" href="' + escape(base, quote=True) + 'kategori/">Se alle' + ui_icon("arrow") + '</a></div><nav aria-label="Utforsk kategorier">' + ''.join(f'<a href="{escape(url, quote=True)}"><span>{escape(name)}</span>{ui_icon("arrow")}</a>' for name, url in category_links) + '</nav></section>') if category_links else ''
-    cards = [render_product_card(p, base=base, money=money, day=day, segment=segment) for p in products]
+    # Homepage only: retain upstream ordering and the complete search catalogue.
+    cards = [render_product_card(p, base=base, money=money, day=day, segment=segment) for p in products[:10]]
     examples = []
     if products:
         indices = list(dict.fromkeys([0, len(products) // 2, len(products) - 1]))
@@ -378,4 +379,101 @@ HOME_STYLE += r"""
 .sp-card-attributes>div+div { border-left:1px solid var(--sp-line);padding-left:12px }
 .sp-card-attributes dd { margin:0;overflow-wrap:anywhere }
 @media(max-width:767px) { .sp-listing .sp-card-attributes { grid-column:2;margin:0 0 4px;gap:3px 8px }.sp-listing .sp-card-attributes>div+div { padding-left:8px } }
+"""
+
+HOME_STYLE += r"""
+/* Gold design refinement: shared presentation only; no ranking/data decisions. */
+body { background:#fbfcfc }
+.sp-home,.sp-product { font-size:16px; line-height:1.6 }
+.sp-topbar { min-height:78px; gap:24px }
+.sp-search input { font-size:16px }
+.sp-search { background:var(--sp-surface); border-radius:12px }
+.sp-menu summary { font-size:14px }
+.sp-category-nav { background:#fff }
+.sp-home-front .sp-home-hero { min-height:280px; padding:32px; margin:20px 0 0; border:1px solid var(--sp-line); border-radius:20px }
+.sp-home-front .sp-home-hero::before { border-radius:20px; background:linear-gradient(90deg,#f3f7fa 0%,#f3f7faee 42%,#f3f7fa22 78%) }
+.sp-home-front .sp-home-art { border-radius:20px }
+.sp-home-front .sp-home-hero-content { width:60%; max-width:660px }
+.sp-home-front h1 { font-size:40px; letter-spacing:-1.2px }
+.sp-home-front .sp-home-search-wrap { margin-top:20px }
+.sp-home-front .sp-home-search { min-height:58px; border-radius:12px }
+.sp-home-front .sp-home-help { font-size:13px }
+.sp-home-front .sp-examples { display:none }
+.sp-home-front .sp-home-trust { padding:14px 20px; margin:16px 0 24px; border-radius:12px; border:1px solid #dcece6 }
+.sp-home-front .sp-home-trust p { font-size:14px }
+.sp-home-front .sp-home-trust span { font-size:13px }
+.sp-home-front .sp-catalogue>.sp-product-grid { grid-auto-flow:row; grid-auto-columns:auto; grid-template-columns:repeat(5,minmax(0,1fr)); overflow:visible; margin:0; padding:0; gap:16px }
+.sp-product-card { border-radius:14px; box-shadow:0 2px 6px #10203b06 }
+.sp-product-card:hover { border-color:#7aa99d; box-shadow:0 6px 18px #10203b0c }
+.sp-home-front .sp-product-card>a { padding:16px }
+.sp-home-front .sp-card-image { height:150px; background:white; border-radius:10px }
+.sp-home-front .sp-product-card h3 { font-size:15px; line-height:1.45; padding-bottom:10px }
+.sp-home .sp-card-price-label,.sp-home .sp-card-shipping { font-size:13px; line-height:1.45 }
+.sp-home .sp-card-confirmed { font-size:12px; line-height:1.5 }
+.sp-home-front .sp-product-brand { font-size:13px }
+.sp-home .sp-card-price { font-size:24px; letter-spacing:-.5px; color:var(--sp-ink) }
+.sp-card-bottom { flex-wrap:wrap; gap:8px; font-size:14px }
+.sp-card-action { font-weight:700; text-decoration:underline; text-underline-offset:3px }
+.sp-home-categories nav a { background:white; border-color:var(--sp-line); border-radius:10px }
+.sp-home-signoff { background:#edf6f2; border:1px solid #dcece6 }
+.sp-home-signoff p { font-size:14px }
+.sp-listing-layout { gap:24px }
+.sp-listing-intro { font-size:16px }
+.sp-listing-filters,.sp-category-tree>li { background:white; border-radius:14px }
+.sp-listing label,.sp-listing-toolbar>p { font-size:14px }
+.sp-listing input,.sp-listing select { font-size:16px }
+.sp-listing .sp-product-card h3 { font-size:16px; line-height:1.45 }
+.sp-listing .sp-product-card>a { padding:16px }
+.sp-category-tree>li>a { font-weight:700; color:var(--sp-green); font-size:18px }
+.sp-category-tree a:hover { text-decoration:underline; text-underline-offset:3px }
+.sp-product .sp-hero { background:white; border:1px solid var(--sp-line); border-radius:18px; padding:24px; gap:24px }
+.sp-product h1 { font-size:30px; line-height:1.25; letter-spacing:-.6px }
+.sp-product .sp-price { border:1px solid #cde4da; border-radius:14px }
+.sp-product .sp-panel { background:white; border-radius:14px }
+.sp-product .sp-tabs { gap:24px }
+.sp-product .sp-tabs a { font-size:14px; min-height:44px }
+.sp-product .sp-offers .sp-cta { font-size:14px }
+.sp-product .sp-meta,.sp-product .sp-breakdown,.sp-product .sp-shipping-switch { font-size:14px }
+.sp-product .sp-note,.sp-product .sp-price-note { font-size:13px; line-height:1.6 }
+footer.sp-footer { margin-top:40px; padding:32px 0; background:#edf3f1; font-size:14px; line-height:1.65 }
+.sp-footer strong { font-size:24px }
+.sp-footer p { max-width:720px }
+.sp-footer a { display:inline-flex; align-items:center; min-height:44px; color:var(--sp-green) }
+:where(.sp-home,.sp-header,.sp-footer,.sp-product) :focus-visible { outline:3px solid #177fc5; outline-offset:3px }
+@media(min-width:768px) and (max-width:1099px) {
+ .sp-home-front .sp-catalogue>.sp-product-grid { grid-template-columns:repeat(3,minmax(0,1fr)) }
+ .sp-home-front .sp-home-hero-content { width:75% }
+ .sp-product .sp-hero { gap:16px; padding:18px }
+ .sp-product h1 { font-size:25px }
+}
+@media(max-width:767px) {
+ .sp-topbar { min-height:0; gap:12px; padding-top:14px; padding-bottom:14px }
+ .sp-home-front .sp-home-hero { padding:22px 18px; margin:12px 0 0; border-radius:14px; min-height:0 }
+ .sp-home-front .sp-home-hero-content { width:100% }
+ .sp-home-front h1 { font-size:29px; max-width:none; line-height:1.15 }
+ .sp-home-front .sp-home-intro { font-size:16px; max-width:none }
+ .sp-home-front .sp-home-search-wrap { margin-top:16px }
+ .sp-home-front .sp-home-help { font-size:12px; line-height:1.5 }
+ .sp-home-front .sp-catalogue>.sp-product-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
+ .sp-home-front .sp-product-card>a { padding:12px }
+ .sp-home-front .sp-card-image { height:120px }
+ .sp-home-front .sp-product-card h3 { font-size:14px }
+ .sp-home .sp-card-price { font-size:22px }
+ .sp-home .sp-card-shipping { font-size:12px }
+ .sp-home .sp-card-bottom { font-size:13px; margin-top:10px }
+ .sp-home-front .sp-home-categories { margin:24px 0 }
+ .sp-listing .sp-product-card>a { padding:14px; gap:4px 12px }
+ .sp-listing .sp-product-card h3 { font-size:16px }
+ .sp-product .sp-hero { padding:0; border:0; background:transparent; gap:20px }
+ .sp-product h1 { font-size:26px }
+ .sp-product .sp-gallery { background:white; border-radius:14px }
+ .sp-product .sp-offers tbody tr { border-radius:12px; padding:16px }
+ .sp-product .sp-offers .sp-stock,.sp-product .sp-offers .sp-shipping { font-size:13px }
+ .sp-product .sp-tabs { gap:20px }
+ footer.sp-footer { padding:24px 0; margin-top:28px }
+}
+@media(prefers-reduced-motion:reduce) {
+ html { scroll-behavior:auto }
+ .sp-product-card,.sp-product-card * { transition:none }
+}
 """

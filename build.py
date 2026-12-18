@@ -552,8 +552,8 @@ def product_body(product: dict, body: dict, *, base: str, breadcrumbs=(), presen
 <nav class="sp-tabs" aria-label="Produktseksjoner"><a href="#prices" aria-current="location">Priser ({len(offers)})</a><a href="#history">Prishistorikk</a><a href="#about">Om produktet</a><a href="#specifications">Spesifikasjoner</a>{'<a href="#alternatives">Lignende</a>' if (presentation or {}).get("alternatives") else ""}</nav>
 <div class="sp-comparison"><section class="sp-panel sp-offer-panel" id="prices"><div class="sp-price-toolbar"><h2>Butikker og priser</h2>{switch}</div><p class="sp-subtitle" id="price-sort-status" role="status" aria-live="polite">Sortert etter varepris · uten frakt.</p><noscript><p class="sp-subtitle">Visning med frakt krever JavaScript. Frakt vises separat ved hvert tilbud.</p></noscript>{table}<p class="sp-footnote">Kontroller endelig pris og levering hos butikken.</p></section>
 <section class="sp-panel" id="history"><h2>Prishistorikk</h2>{parts["history"] or ('<div class="sp-history-empty">'+ui_icon('chart')+'<h3>Ingen prishistorikk ennå</h3><p>Vi har ikke prisutvikling å vise for dette produktet.</p></div>')}</section></div>
-<div class="sp-details"><section class="sp-panel" id="about"><h2>Om produktet</h2>{parts["about"] or '<p class="sp-empty">Utfyllende produktinformasjon er ikke tilgjengelig.</p>'}</section><section class="sp-panel" id="specifications"><h2>Spesifikasjoner</h2>{parts["specs"] or specs}{category_markup(identity.get("categories"), full=True, show_primary=False)}</section>{parts["use_cases"]}</div>
-{parts["extra"]}
+<div class="sp-details"><section class="sp-panel" id="about"><h2>Om produktet</h2>{parts["about"] or '<p class="sp-empty">Utfyllende produktinformasjon er ikke tilgjengelig.</p>'}</section><section class="sp-panel" id="specifications"><h2>Spesifikasjoner</h2>{(specs if meta else '') + parts["specs"] if parts["specs"] else specs}{category_markup(identity.get("categories"), full=True, show_primary=False)}</section>{parts["use_cases"]}</div>
+{parts["extra"]}{parts["sources"]}
 <div class="sp-trust"><div>{ui_icon('shield')}<p><strong>Uavhengig sammenligning</strong><span>Du handler direkte hos butikken.</span></p></div><div>{ui_icon('truck')}<p><strong>Frakt når den er kjent</strong><span>Ukjent frakt vises tydelig.</span></p></div><div>{ui_icon('info')}<p><strong>Åpent om provisjon</strong><span>Vi kan få provisjon via butikklenker.</span></p></div></div>
 </div><script>{PRICE_MODE_SCRIPT}{RICH_SCRIPT}</script>"""
 
@@ -1677,7 +1677,23 @@ def normalise_base(value: str) -> str:
     return "/" if value == "//" else value
 
 
-def build(client: Chillout, out: Path, *, base: str, noindex: bool) -> int:
+def build(client: Chillout, out: Path, *, base: str, noindex: bool, presentations=None) -> int:
+    # Optional local enrichment only. Validate before replacing any output.
+    # The ordinary daily caller supplies no presentations and keeps its path.
+    prepared, comparisons = {}, {}
+    products = None
+    if presentations is not None:
+        from gold_presentation import prepare
+        if not isinstance(presentations, dict):
+            raise ValueError('Gold presentations must be a scoped mapping')
+        products = catalogue(client)
+        keys = {(p['namespace'], p['local_slug']) for p in products}
+        if not set(presentations) <= keys:
+            raise ValueError('Gold presentation outside catalogue scope')
+        for key, document in presentations.items():
+            body = comparison(client, *key)
+            prepared[key] = prepare(document, body.get('identity') or {})
+            comparisons[key] = body
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
@@ -1689,7 +1705,8 @@ def build(client: Chillout, out: Path, *, base: str, noindex: bool) -> int:
     css_name = "style-" + hashlib.sha256((STYLE + PRODUCT_STYLE + HOME_STYLE).encode()).hexdigest()[:12] + ".css"
     shutil.copyfile(out / "style.css", out / css_name)
 
-    products = catalogue(client)
+    if products is None:
+        products = catalogue(client)
     categories = category_index(products)
     navigation = category_navigation(categories, base)
 
@@ -1698,12 +1715,14 @@ def build(client: Chillout, out: Path, *, base: str, noindex: bool) -> int:
 
     for product in products:
         ns, slug = segment(product["namespace"]), segment(product["local_slug"])
-        body = comparison(client, ns, slug)
+        key = (product['namespace'], product['local_slug'])
+        body = comparisons[key] if key in comparisons else comparison(client, ns, slug)
         target = out / "p" / ns / slug
         target.mkdir(parents=True, exist_ok=True)
         title = f"{product.get('local_name') or slug} – SjekkPris.no"
+        presentation_args = {'presentation': prepared[key]} if key in prepared else {}
         (target / "index.html").write_text(
-            page(title, product_body(product, body, base=base, breadcrumbs=category_links(product,categories,base)), base=base, noindex=noindex, category_nav=navigation),
+            page(title, product_body(product, body, base=base, breadcrumbs=category_links(product,categories,base), **presentation_args), base=base, noindex=noindex, category_nav=navigation),
             encoding="utf-8",
         )
     (out / "404.html").write_text(
