@@ -213,3 +213,25 @@ RICH_STYLE += r"""
 @media(min-width:768px) and (max-width:1099px) { .sp-details>.sp-use-case-panel { grid-column:1/-1 }.sp-use-case-panel .sp-use-cases { grid-template-columns:repeat(3,minmax(0,1fr)) } }
 @media(max-width:767px) { .sp-image-controls { padding:8px 12px 12px }.sp-use-case-panel .sp-use-cases { margin-top:14px }.sp-value-grid { gap:12px;margin-top:16px } }
 """
+
+# Product readability: preserve the existing semantic offer table and price logic.
+RICH_STYLE += r'''
+.sp-product .sp-tabs { overflow-x:auto; scrollbar-width:thin; }
+.sp-product .sp-tabs a { white-space:nowrap; min-height:44px; display:inline-flex; align-items:center; font-size:14px; }
+.sp-product .sp-offers td { overflow-wrap:anywhere; }
+.sp-product .sp-offers .sp-total { font-size:20px; font-weight:750; font-variant-numeric:tabular-nums; }
+.sp-product .sp-offers .sp-cta { min-height:44px; font-size:14px; padding:12px; }
+.sp-product .sp-specs>div { padding:12px 0; border-bottom:1px solid var(--sp-line); }
+.sp-product .sp-specs dt { color:var(--sp-muted); }
+.sp-product .sp-specs dd { margin:0; overflow-wrap:anywhere; }
+.sp-product .sp-product-summary { line-height:1.65; max-width:62ch; }
+@media(max-width:700px) {
+ .sp-product .sp-offers tbody tr { padding:16px; gap:12px; border-radius:14px; }
+ .sp-product .sp-offers td:first-child { font-size:15px; font-weight:650; }
+ .sp-product .sp-offers .sp-item,.sp-product .sp-offers .sp-shipping,.sp-product .sp-offers .sp-stock { font-size:13px; line-height:1.5; }
+ .sp-product .sp-offers .sp-total .sp-mobile-label { font-size:12px; }
+ .sp-product .sp-note,.sp-product .sp-price-note { font-size:12px; line-height:1.5; }
+ .sp-product .sp-key-attributes { gap:8px; }
+ .sp-product .sp-specs>div { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+}
+'''
