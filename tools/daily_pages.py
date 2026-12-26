@@ -17,12 +17,39 @@ import zipfile
 import zlib
 from pathlib import Path, PurePosixPath
 
-from tools.daily_catalogue_job import read_served_receipt, run_once, inventory
+from tools.daily_catalogue_job import read_served_receipt, run_once, inventory, checkpoint, publication_receipt
 from tools.daily_catalogue_receiver import render_catalogue, expected_product_routes, product_scope_count
 from tools.owner_release import api, baseline
 
 REPO = 'chillout-labs/sjekkpris-no'
 MAX = 576 * 1024 * 1024
+
+
+def failed_before_publication(run):
+    """Only complete first-attempt evidence with both publishers unstarted is safe."""
+    if (run.get('status') != 'completed' or run.get('conclusion') != 'failure'
+            or run.get('run_attempt') != 1):
+        return False
+    result = api(f"repos/{REPO}/actions/runs/{run['id']}/jobs?filter=all&per_page=100")
+    jobs = result.get('jobs', [])
+    if result.get('total_count') != len(jobs) or not jobs:
+        return False
+    publishers = [j for j in jobs if j.get('name') in {'daily-catalogue', 'publish-approved'}]
+    if len(publishers) != 2 or {j['name'] for j in publishers} != {'daily-catalogue', 'publish-approved'}:
+        return False
+    for job in publishers:
+        if job.get('status') != 'completed':
+            return False
+        if job.get('conclusion') == 'skipped':
+            continue
+        if job.get('conclusion') != 'failure':
+            return False
+        name = ('Publish fixed-scope catalogue through ordinary Pages'
+                if job['name'] == 'daily-catalogue' else 'Publish exactly the approved artifact')
+        steps = [s for s in job.get('steps', []) if s.get('name') == name]
+        if len(steps) != 1 or steps[0].get('status') != 'completed' or steps[0].get('conclusion') != 'skipped':
+            return False
+    return True
 
 
 def unpack_presentation(encoded, expected, destination):
@@ -60,6 +87,10 @@ def reconcile_runs(rows, current_id, reconciled_id=''):
     # evidence that an earlier daily attempt was reconciled.
     latest = None
     for candidate in sorted(prior, key=lambda r: r['id'], reverse=True):
+        if candidate.get('status') != 'completed':
+            raise ValueError('previous_pages_run_active_or_unknown')
+        if str(candidate['id']) != reconciled_id and failed_before_publication(candidate):
+            continue
         if candidate['event'] == 'workflow_dispatch' and candidate['status'] == 'completed' and candidate['conclusion'] == 'success':
             result = api(f"repos/{REPO}/actions/runs/{candidate['id']}/jobs?filter=latest&per_page=100")
             jobs = result.get('jobs', [])
@@ -74,6 +105,8 @@ def reconcile_runs(rows, current_id, reconciled_id=''):
         latest = candidate
         break
     if latest is None:
+        if len(rows) >= 100:
+            raise ValueError('previous_pages_history_incomplete')
         return
     if latest['status'] != 'completed':
         raise ValueError('previous_pages_run_active_or_unknown')
@@ -179,10 +212,70 @@ def channel_receiver(scope_path, root):
         print('daily_pages_phase=catalogue_read', flush=True)
         channel = HttpCatalogue(os.environ['CATALOGUE_HTTP_URL'],os.environ['CHILLOUT_READ_KEY'],limit=limit)
         try:
+            # Fit reads inside the existing 20-minute job, including build/recheck.
+            import httpx
+            channel.client.timeout = httpx.Timeout(180, connect=5)
             channel.preflight()
             return receive(channel,scope=scope,destination=root/'catalogues',limit=limit)
         finally:
             channel.close()
+    return read
+
+
+def received_catalogue(root):
+    """Revalidate private per-run checkpoint; never refetch to paper over a failure."""
+    from datetime import UTC, datetime
+    from chillout.catalogue_files import Scope, descriptor_check, payload_check
+    config = json.loads((root/'presentation/scope.json').read_text())
+    limit = config.pop('max_payload_bytes')
+    config['product_ids'] = tuple(config['product_ids'])
+    scope = Scope(**config)
+    metadata = descriptor_check((root/'catalogues/current.json').read_bytes(), scope,
+                                now=datetime.now(UTC), limit=limit)
+    path = root/'catalogues'/metadata['export_id']/'catalogue.json'
+    raw = path.read_bytes()
+    if len(raw) != metadata['payload_bytes'] or hashlib.sha256(raw).hexdigest() != metadata['payload_sha256']:
+        raise ValueError('received_catalogue_changed')
+    payload_check(raw, scope, limit=limit, expected_count=metadata['payload_product_count'])
+    expected_product_routes(json.loads(raw))
+    return path, metadata
+
+
+def receive_current(root):
+    root.mkdir(mode=0o700)
+    print('daily_pages_phase=presentation', flush=True)
+    unpack_presentation(os.environ['CATALOGUE_PRESENTATION_B64'],os.environ['CATALOGUE_PRESENTATION_SHA256'],root/'presentation')
+    os.environ['CATALOGUE_PRESENTATION_ROOT'] = str(root/'presentation')
+    channel_receiver(root/'presentation/scope.json', root)()
+    path, metadata = received_catalogue(root)
+    products = json.loads(path.read_bytes())['locales']['nb']['products']
+    offers = [offer for product in products for offer in product['offers']]
+    # Digest binds exact price/stock/freshness observations without logging raw offers.
+    observations = [{k: offer[k] for k in ('item_price', 'availability', 'last_confirmed_at', 'stale')}
+                    for offer in offers]
+    report = publication_receipt(metadata) | {
+        'status': 'catalogue_received', 'published': False,
+        'products': len(products), 'offers': len(offers),
+        'priced_offers': sum(o['item_price'] is not None for o in offers),
+        'stale_offers': sum(o['stale'] is True for o in offers),
+        'stock_counts': {status: sum(o['availability']['status'] == status for o in offers)
+                         for status in ('in_stock', 'out_of_stock', 'backorder', 'preorder', 'unknown')},
+        'revision': metadata['revision'], 'expires_at': metadata['expires_at'],
+        'observations_sha256': hashlib.sha256(json.dumps(observations, sort_keys=True,
+                                               separators=(',', ':')).encode()).hexdigest(),
+    }
+    checkpoint(root/'receipt.json', report)
+    print(json.dumps(report, sort_keys=True), flush=True)
+
+
+def reuse_received_once(received, read_current):
+    first = True
+    def read():
+        nonlocal first
+        if first:
+            first = False
+            return received
+        return read_current()
     return read
 
 
@@ -191,6 +284,9 @@ def main():
     if (os.environ['GITHUB_REPOSITORY'] != REPO or os.environ['GITHUB_REF'] != 'refs/heads/main'
             or os.environ['GITHUB_RUN_ATTEMPT'] != '1' or os.environ['CATALOGUE_DAILY_ENABLED'] != 'true'):
         raise ValueError('routine_main_activation_required')
+    if sys.argv[1:] == ['receive']:
+        receive_current(root)
+        return
     if sys.argv[1:] == ['recheck']:
         print('daily_pages_phase=recheck', flush=True)
         saved = json.loads((root/'release.json').read_text())
@@ -217,17 +313,14 @@ def main():
     print('daily_pages_phase=reconcile', flush=True)
     rows = api(f'repos/{REPO}/actions/workflows/pages.yml/runs?branch=main&per_page=100')['workflow_runs']
     reconcile_runs(rows,int(os.environ['GITHUB_RUN_ID']),os.environ.get('CATALOGUE_RECONCILED_RUN_ID',''))
-    root.mkdir(mode=0o700)
-    print('daily_pages_phase=presentation', flush=True)
-    unpack_presentation(os.environ['CATALOGUE_PRESENTATION_B64'],os.environ['CATALOGUE_PRESENTATION_SHA256'],root/'presentation')
     os.environ['CATALOGUE_PRESENTATION_ROOT']=str(root/'presentation')
     os.environ['CATALOGUE_BASELINE_ROOT']=str(root/'baseline')
+    received = received_catalogue(root)
     print('daily_pages_phase=baseline', flush=True)
     binding=download_baseline(root)
-    receive_catalogue = channel_receiver(root/'presentation/scope.json',root)
     print('daily_pages_phase=receive_render', flush=True)
     result=run_once(root=root/'job',receiver=render_catalogue,
-                    receive_catalogue=receive_catalogue,
+                    receive_catalogue=reuse_received_once(received, channel_receiver(root/'presentation/scope.json', root)),
                     published_receipt=read_served_receipt,expected_product_routes=expected_product_routes)
     ready=result['status']=='candidate_ready'
     if ready:
@@ -247,3 +340,4 @@ if __name__=='__main__':
     except Exception:
         # Public CI logs never contain catalogue/scope, subprocess output or credentials.
         sys.exit('daily_pages_stopped; reconcile publication outcome before retry')
+

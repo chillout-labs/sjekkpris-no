@@ -1,5 +1,35 @@
 # Website-owned catalogue job (local implementation, not activated)
 
+## 26 December 2026 — independent receipt before publication reconciliation
+
+The existing daily job now runs `python -m tools.daily_pages receive` first.
+It uses the unchanged pinned Property HTTP client and catalogue receiver, exact
+scope and presentation hash. The private atomic version pointer remains under
+RUNNER_TEMP. A sanitized receipt reports product/offer counts, stock counts,
+stale count, revision, expiry and hashes binding the original price/stock/date
+observations. It does not claim publication or expose raw offers/source IDs.
+
+The subsequent normal command revalidates that private checkpoint and performs
+Pages reconciliation/baseline checks before rendering. The first render input
+reuses received bytes; the existing remote post-build and pre-publication reads
+remain. Reads use a 180-second inactivity timeout (5-second connect), with a
+5-minute receive-step ceiling inside the unchanged 20-minute job budget. No retry.
+Private inputs are removed in an unconditional final step; only public site
+output uses the existing artifact upload.
+
+A completed first-attempt failure can be passed automatically only when complete
+job evidence shows both publishers skipped, or the exact publisher step skipped
+in a failed job. Earlier runs are still examined: a newer harmless failure or
+manual review cannot hide an older uncertain publication. Missing/truncated
+history, reruns, active jobs, cancellations and possible partial publications
+still stop. No manual reconciliation variable is reset. Existing baseline,
+rollback, receipt, no-op, scope and output guards remain in force.
+
+This section supersedes the older blanket manual-reconciliation requirement
+below for proven pre-publication failures only. Local tests and CI are code
+evidence; actual hosted API receipt and served-publication evidence must be
+recorded separately in the existing operational work order.
+
 The existing website renderer remains the owner of presentation and routes.
 `tools/daily_catalogue_job.py` connects a verified, complete Property catalogue
 to that receiver. It does not fetch feeds, decide product qualification, issue
@@ -207,3 +237,4 @@ for v1/v2 descriptor validation; the original 44a receiver rejected v2.
 Website support alone is not evidence of an installed receiver, expanded product
 scope, a live multi-feed delivery or publication. The declared presentation maps
 and scope remain authoritative for the complete product set.
+

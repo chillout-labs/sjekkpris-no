@@ -277,7 +277,13 @@ jobs:
         run: |
           pip install 'pydantic>=2.9,<3' 'httpx>=0.28,<0.29'
           python -c 'from chillout.http_catalogue import HttpCatalogue'
-      - name: Reconcile, receive current catalogue and render complete candidate
+      - name: Receive and verify qualified catalogue independently of publication
+        timeout-minutes: 5
+        env:
+          CHILLOUT_READ_KEY: ${{ secrets.CHILLOUT_READ_KEY }}
+          CATALOGUE_PRESENTATION_B64: ${{ secrets.CATALOGUE_PRESENTATION_B64 }}
+        run: python -m tools.daily_pages receive
+      - name: Reconcile publication and render verified catalogue
         id: catalogue
         env:
           CHILLOUT_READ_KEY: ${{ secrets.CHILLOUT_READ_KEY }}
@@ -317,6 +323,9 @@ jobs:
       - name: Verify served catalogue version
         if: steps.catalogue.outputs.ready == 'true'
         run: python -m tools.daily_pages verify
+      - name: Remove private per-run catalogue inputs
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/sjekkpris-daily"
 
   source-feed-probe:
     # Explicit one-shot private receive only; never joins the Pages pipeline.
@@ -356,3 +365,4 @@ jobs:
             --property sjekkpris-no --feed owlet \
             --destination "$checkpoint_dir/source.json"
       # No artifact/cache upload, output payload, renderer, compose or publication.
+

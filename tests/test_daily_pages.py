@@ -102,6 +102,7 @@ class DailyPagesTests(unittest.TestCase):
                   patch('tools.daily_pages.download_baseline',
                         side_effect=ValueError('private-fixture-error')),
                   patch('tools.daily_pages.channel_receiver') as receiver,
+                  patch('tools.daily_pages.received_catalogue', return_value=(Path(directory)/'catalogue.json', {})),
                   patch('tools.daily_pages.run_once') as render,
                   redirect_stdout(output)):
                 with self.assertRaises(ValueError):
@@ -110,7 +111,7 @@ class DailyPagesTests(unittest.TestCase):
             render.assert_not_called()
             self.assertEqual(output.getvalue().splitlines(), [
                 'daily_pages_phase=reconcile',
-                'daily_pages_phase=presentation',
                 'daily_pages_phase=baseline'])
             self.assertNotIn('private', output.getvalue())
             self.assertFalse((Path(directory)/'sjekkpris-daily/release.json').exists())
+
