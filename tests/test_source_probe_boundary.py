@@ -17,7 +17,7 @@ class SourceProbeBoundary(unittest.TestCase):
         for value in ('umask 077','mktemp -d', "trap 'rm -rf --", 'CHILLOUT_SOURCE_FEED_KEY: ${{ secrets.CHILLOUT_SOURCE_FEED_KEY }}', '--property sjekkpris-no --feed owlet','python -m tools.receive_standard_feed', 'b01c73d6691b369002e96a6a0e008189ee057939'):
             self.assertIn(value,body)
     def test_other_dispatch_paths_exclude_probe(self):
-        body=(ROOT/'.github/workflows/pages.yml').read_text().split('  source-feed-probe:\n',1)[0]
+        body=(ROOT/'.github/workflows/pages.yml').read_text().split('  catalogue-receive-only:\n',1)[0]
         self.assertEqual(body.count('!inputs.source_feed_probe'),4)
         self.assertIn('cron: "30 7 * * 0-6"',body)
         self.assertIn('ref: 369bc5bd5b781f1566e81a55ccc5a850ac4ad679',body)
@@ -33,3 +33,4 @@ class SourceProbeBoundary(unittest.TestCase):
             self.assertEqual(check_output.check(Path(tmp)),[])
 
 if __name__=='__main__':unittest.main()
+
