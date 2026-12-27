@@ -10,6 +10,10 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      catalogue_receive_only:
+        description: "Receive qualified catalogue only; no build or publication"
+        type: boolean
+        default: false
       source_feed_probe:
         description: 'Receive one private source feed; no catalogue build or publication'
         type: boolean
@@ -57,6 +61,7 @@ concurrency:
 
 jobs:
   test:
+    if: ${{ !inputs.catalogue_receive_only }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -82,7 +87,7 @@ jobs:
       - run: python -m unittest discover -s tests -v
 
   delivery-candidate:
-    if: github.event_name == 'workflow_dispatch' && inputs.delivery_run_id != '' && !inputs.source_feed_probe
+    if: github.event_name == 'workflow_dispatch' && inputs.delivery_run_id != '' && !inputs.source_feed_probe && !inputs.catalogue_receive_only
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -166,7 +171,7 @@ jobs:
 
 
   owner-release-check:
-    if: github.event_name == 'workflow_dispatch' && !inputs.source_feed_probe && github.ref == 'refs/heads/main' && inputs.owner_release_plan != '' && inputs.delivery_run_id == '' && github.run_attempt == 1
+    if: (github.event_name == 'workflow_dispatch' && !inputs.source_feed_probe && github.ref == 'refs/heads/main' && inputs.owner_release_plan != '' && inputs.delivery_run_id == '' && github.run_attempt == 1) && !inputs.catalogue_receive_only
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -189,7 +194,7 @@ jobs:
         run: python -m tools.owner_release
 
   publish-approved:
-    if: github.event_name == 'workflow_dispatch' && !inputs.source_feed_probe && github.ref == 'refs/heads/main' && inputs.owner_release_plan != '' && inputs.delivery_run_id == '' && github.run_attempt == 1
+    if: (github.event_name == 'workflow_dispatch' && !inputs.source_feed_probe && github.ref == 'refs/heads/main' && inputs.owner_release_plan != '' && inputs.delivery_run_id == '' && github.run_attempt == 1) && !inputs.catalogue_receive_only
     needs: owner-release-check
     environment:
       name: github-pages
@@ -237,7 +242,7 @@ jobs:
           PAGES_EXPECTED_RUN_ID: ${{ github.run_id }}
 
   daily-catalogue:
-    if: github.ref == 'refs/heads/main' && vars.CATALOGUE_DAILY_ENABLED == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.daily_catalogue && !inputs.source_feed_probe && inputs.owner_release_plan == '' && inputs.delivery_run_id == ''))
+    if: (github.ref == 'refs/heads/main' && vars.CATALOGUE_DAILY_ENABLED == 'true' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.daily_catalogue && !inputs.source_feed_probe && inputs.owner_release_plan == '' && inputs.delivery_run_id == ''))) && !inputs.catalogue_receive_only
     needs: test
     environment:
       name: github-pages-routine
@@ -327,9 +332,52 @@ jobs:
         if: always()
         run: rm -rf -- "$RUNNER_TEMP/sjekkpris-daily"
 
+  catalogue-receive-only:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && vars.CATALOGUE_DAILY_ENABLED == 'true' && inputs.catalogue_receive_only && !inputs.daily_catalogue && !inputs.source_feed_probe && inputs.owner_release_plan == '' && inputs.delivery_run_id == ''
+    environment:
+      name: github-pages-routine
+      deployment: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      CHILLOUT_ORIGIN: ${{ vars.CHILLOUT_ORIGIN }}
+      CATALOGUE_HTTP_URL: ${{ vars.CATALOGUE_HTTP_URL }}
+      CATALOGUE_DAILY_ENABLED: ${{ vars.CATALOGUE_DAILY_ENABLED }}
+      CATALOGUE_PRESENTATION_SHA256: ${{ vars.CATALOGUE_PRESENTATION_SHA256 }}
+      PYTHONPATH: ${{ github.workspace }}/_core/src
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: chillout-labs/chillout-platform
+          ref: 369bc5bd5b781f1566e81a55ccc5a850ac4ad679
+          path: _core
+          persist-credentials: false
+          token: ${{ secrets.CORE_REPOSITORY_READ_TOKEN || github.token }}
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12'
+      - name: Install existing HTTP receiver model dependency
+        run: |
+          pip install 'pydantic>=2.9,<3' 'httpx>=0.28,<0.29'
+          python -c 'from chillout.http_catalogue import HttpCatalogue'
+      - name: Receive and verify qualified catalogue independently of publication
+        timeout-minutes: 5
+        env:
+          CHILLOUT_READ_KEY: ${{ secrets.CHILLOUT_READ_KEY }}
+          CATALOGUE_PRESENTATION_B64: ${{ secrets.CATALOGUE_PRESENTATION_B64 }}
+        run: python -m tools.daily_pages receive
+      - name: Remove private per-run catalogue inputs
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/sjekkpris-daily"
+
   source-feed-probe:
     # Explicit one-shot private receive only; never joins the Pages pipeline.
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && inputs.source_feed_probe && !inputs.daily_catalogue && inputs.owner_release_plan == '' && inputs.delivery_run_id == '' && vars.SOURCE_FEED_PROBE_ENABLED == 'true'
+    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && inputs.source_feed_probe && !inputs.daily_catalogue && inputs.owner_release_plan == '' && inputs.delivery_run_id == '' && vars.SOURCE_FEED_PROBE_ENABLED == 'true') && !inputs.catalogue_receive_only
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 5
