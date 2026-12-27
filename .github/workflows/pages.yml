@@ -87,7 +87,7 @@ jobs:
       - run: python -m unittest discover -s tests -v
 
   delivery-candidate:
-    if: (github.event_name == 'workflow_dispatch' && inputs.delivery_run_id != '' && !inputs.source_feed_probe) && !inputs.catalogue_receive_only
+    if: github.event_name == 'workflow_dispatch' && inputs.delivery_run_id != '' && !inputs.source_feed_probe && !inputs.catalogue_receive_only
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 10
