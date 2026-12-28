@@ -77,7 +77,7 @@ jobs:
         run: python -m unittest discover -s .github/scripts -p "test_*.py" -v
       - name: Test bounded Pages artifact metadata lookup (synthetic)
         run: node --test .github/scripts/test_reviewed_artifact_lookup.cjs
-      - run: pip install Pillow==11.3.0
+      - run: pip install Pillow==11.3.0 'httpx>=0.28,<0.29'
       - name: Validate beta preview packaging
         run: |
           python tools/preview_design.py
