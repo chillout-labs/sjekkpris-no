@@ -46,12 +46,14 @@ def exclusive(root):
                 fcntl.flock(lock, fcntl.LOCK_UN)
 
 
-def inventory(root):
+def inventory(root, *, exclude=()):
     rows = []
     for path in sorted(Path(root).rglob("*")):
         if path.is_symlink():
             raise ValueError("catalogue_job_symlink")
         if path.is_file():
+            if path.relative_to(root).as_posix() in exclude:
+                continue
             rows.append(
                 (
                     path.relative_to(root).as_posix(),
@@ -191,7 +193,8 @@ def read_served_receipt(*, opener=None):
     return value
 
 
-def run_once(*, root, receiver, receive_catalogue, published_receipt=lambda: None, expected_product_routes=None):
+def run_once(*, root, receiver, receive_catalogue, published_receipt=lambda: None, expected_product_routes=None,
+             semantic_baseline=None, presentation_root=None):
     """Receiver writes complete website into a new path; failure preserves prior candidate.
 
     Only the final verified catalogue path crosses this boundary. No raw catalogue
@@ -211,7 +214,10 @@ def run_once(*, root, receiver, receive_catalogue, published_receipt=lambda: Non
             < datetime.fromisoformat(receipt["evaluated_at"])
         ):
             raise ValueError("catalogue_job_older_than_publication")
-        if receipt is not None and receipt == publication_receipt(metadata):
+        semantic = semantic_baseline is not None
+        if semantic != (presentation_root is not None):
+            raise ValueError("catalogue_job_semantic_context_incomplete")
+        if receipt is not None and receipt == publication_receipt(metadata) and not semantic:
             result = {
                 "status": "already_published",
                 "seconds": time.monotonic() - start,
@@ -225,7 +231,7 @@ def run_once(*, root, receiver, receive_catalogue, published_receipt=lambda: Non
         current = root / "candidate.json"
         prior = json.loads(current.read_text()) if current.exists() else None
         version = metadata["payload_sha256"]
-        if prior and prior.get("catalogue_version_sha256") == key:
+        if prior and prior.get("catalogue_version_sha256") == key and not semantic:
             site = root / prior["site"]
             if inventory(site) != prior["site_tree_sha256"]:
                 raise ValueError("catalogue_job_candidate_changed")
@@ -248,7 +254,7 @@ def run_once(*, root, receiver, receive_catalogue, published_receipt=lambda: Non
         receiver(path, site)
         # A separate current-read boundary after the renderer, not a retry.
         _, after = receive_catalogue()
-        if version_key(after) != key:
+        if version_key(after) != key or (semantic and after != metadata):
             raise ValueError("catalogue_job_source_changed_during_build")
         checkpoint(site / RECEIPT_NAME, publication_receipt(metadata))
         _, actual_routes, _ = inspect(site)
@@ -266,6 +272,27 @@ def run_once(*, root, receiver, receive_catalogue, published_receipt=lambda: Non
             expected_routes = expected_product_routes(payload)
         if actual_routes != expected_routes:
             raise ValueError("catalogue_job_product_routes_changed")
+        if semantic:
+            from tools.catalogue_content import content_proof, unchanged_content, CONTENT_NAME
+
+            proof = content_proof(path, metadata, presentation_root, site)
+            if unchanged_content(semantic_baseline, receipt, proof):
+                # Recheck the actual served version even though no deploy follows.
+                if published_receipt() != receipt:
+                    raise ValueError("public_baseline_changed")
+                import shutil
+
+                shutil.rmtree(staging)
+                result = {
+                    "status": "content_unchanged", "published": False,
+                    "existing_publication_verified": True,
+                    "catalogue_version_sha256": key,
+                    "published_catalogue_version_sha256": receipt["catalogue_version_sha256"],
+                    "seconds": time.monotonic() - start,
+                }
+                checkpoint(root / "observed-publication.json", result)
+                return result
+            checkpoint(site / CONTENT_NAME, proof)
         tree = inventory(site)
         os.rename(site, output)
         staging.rmdir()
@@ -284,6 +311,10 @@ def run_once(*, root, receiver, receive_catalogue, published_receipt=lambda: Non
             "status": "candidate_ready",
             "published": False,
         }
+        if semantic:
+            from tools.catalogue_content import digest
+
+            result["received_metadata_sha256"] = digest(metadata)
         checkpoint(current, result)
         return result
 

@@ -238,3 +238,66 @@ Website support alone is not evidence of an installed receiver, expanded product
 scope, a live multi-feed delivery or publication. The declared presentation maps
 and scope remain authoritative for the complete product set.
 
+## Content no-op and subset boundary (local implementation, 2026-12-28)
+
+The ordinary `python -m tools.daily_pages` path now supplies the verified baseline
+and private presentation directory to the existing job. No workflow, cron, HTTP
+receiver pin, secret, active scope or permission changes are part of this change.
+The existing independent receive, currentness/expiry checks, reconciliation,
+post-render current read and pre-publication recheck remain required.
+
+A new hash-only `catalogue-content.json` proof binds the exact payload hash,
+descriptor scope/counts/contract, source binding, expiry, presentation inventory
+and complete public content tree. Only the two fixed proof files are excluded
+from that tree hash. Export ID, journal/delivery revisions and evaluation time
+alone do not force publication. No fields are deleted from the payload: price,
+stock, shipping, ranking, observation timestamps and future fields all count.
+The renderer still runs, so changed templates, assets, routes or visible dates
+cannot be hidden by an unchanged catalogue receipt. This is a conservative
+publication no-op, not a promise to skip rendering or treat reordered payloads
+as identical. An expiry or source change still produces a candidate.
+
+The old six-field publication receipt is unchanged. On `content_unchanged`, the
+job stages the EXACT verified public baseline with `ready=false`, preserving its
+receipt and the existing rollback-artifact retention path. A fresh receive
+receipt stays private and does not claim a new public version. Missing legacy
+content proof forces a normal candidate; malformed or unbound proof stops. The
+first ordinary publication after a separately approved merge establishes the
+proof; no bootstrap dispatch is required by this implementation.
+
+`daily_catalogue_receiver.select_presentation` is a local, pure adapter tested
+with the existing renderer. Inputs are the complete authorized map, a separately
+verified EXACT delivered scope, verified payload and routes inspected from the
+actual published baseline. It checks delivered IDs are a subset of the explicit
+upper set, exact PID/alias/detail/index agreement, registered unique routes,
+category paths and preservation of all published product/category routes. It
+returns the existing three-file map shape, preserving every retained row/field.
+Unpublished, undelivered candidates may be omitted; a missing public product or
+category stops. A retained product must still be delivered with current approved
+presentation/eligibility (including no-offer pages); old prices are never copied
+as a fallback.
+
+**Open producer contract:** this adapter is deliberately NOT called by
+`channel_receiver`, `received_catalogue` or the active daily scope. Master must
+confirm a versioned descriptor/profile contract binding the authorized upper
+set and exact delivered set, plus current authority for retained pages. The
+website must verify that binding before calling this adapter. Existing
+`Scope.product_ids` remains exact, including the active 215-product package;
+payload membership alone never authorizes a scope reduction. No live subset
+delivery or unattended operational PASS is claimed by synthetic tests.
+
+Regression commands (offline, synthetic):
+
+```
+PYTHONPATH=.:tests python -m unittest test_catalogue_content test_catalogue_selection test_daily_catalogue_job test_daily_pages test_catalogue_receive_boundary test_declared_catalogue_scope test_compose_catalogue test_delivery_candidate -v
+python -m unittest discover -s .github/scripts -p 'test_*.py' -v
+```
+
+Learning: a fresh transport receipt is not a fresh public publication. Preserve
+the latter on no-op, and bind expiry plus unrendered eligibility inputs as well
+as visible bytes. Separately, exact membership and an authorized upper set are
+different contracts. These boundaries are reusable; another Property needs its
+own maps, authority and producer agreement. No private platform evidence or code
+is part of this website change. Rollback remains the existing verified artifact
+and owner-release process; this PR performs no rollback or operational action.
+

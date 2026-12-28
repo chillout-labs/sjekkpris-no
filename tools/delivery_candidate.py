@@ -218,9 +218,9 @@ def preservation(baseline, candidate, retirement=None, *, navigation_aliases=())
     if any(p != 'search/index.html' and not (p.startswith('kategori/') and p.endswith('/index.html'))
            for p in navigation_aliases):
         raise ValueError('unsupported navigation alias')
-    # Only the fixed non-secret catalogue receipt joins the mutable catalogue surfaces.
+    # Fixed hash-only publication/content proofs join the mutable catalogue surfaces.
     mutable = {'index.html', 'search-index.json', 'robots.txt', 'sitemap.xml',
-               'catalogue-version.json'} | set(navigation_aliases)
+               'catalogue-version.json', 'catalogue-content.json'} | set(navigation_aliases)
     changed_protected = [p for p in old if p not in mutable
                          and not (p.startswith(('p/', 'k/', 'kategori/', 'sok/'))
                                   and p.endswith('/index.html'))]

@@ -297,6 +297,10 @@ def main():
         from tools.daily_catalogue_job import version_key
         if version_key(meta) != saved['result']['catalogue_version_sha256']:
             raise ValueError('catalogue_changed_before_publication')
+        if 'received_metadata_sha256' in saved['result']:
+            from tools.catalogue_content import digest
+            if digest(meta) != saved['result']['received_metadata_sha256']:
+                raise ValueError('catalogue_changed_before_publication')
         if inventory(Path('_site')) != saved['result']['site_tree_sha256']:
             raise ValueError('candidate_changed_before_publication')
         return
@@ -321,7 +325,8 @@ def main():
     print('daily_pages_phase=receive_render', flush=True)
     result=run_once(root=root/'job',receiver=render_catalogue,
                     receive_catalogue=reuse_received_once(received, channel_receiver(root/'presentation/scope.json', root)),
-                    published_receipt=read_served_receipt,expected_product_routes=expected_product_routes)
+                    published_receipt=read_served_receipt,expected_product_routes=expected_product_routes,
+                    semantic_baseline=root/'baseline',presentation_root=root/'presentation')
     ready=result['status']=='candidate_ready'
     if ready:
         shutil.copytree(root/'job'/result['site'],'_site')
