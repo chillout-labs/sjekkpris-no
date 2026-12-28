@@ -44,7 +44,7 @@ class ReceiveOnlyBoundary(unittest.TestCase):
 
     def test_private_receive_only_permissions_scope_and_cleanup(self):
         body=JOBS['catalogue-receive-only']
-        for expected in ('name: github-pages-routine','deployment: false','contents: read','persist-credentials: false','369bc5bd5b781f1566e81a55ccc5a850ac4ad679',"python-version: '3.12'", "'pydantic>=2.9,<3' 'httpx>=0.28,<0.29'",'secrets.CHILLOUT_READ_KEY','secrets.CATALOGUE_PRESENTATION_B64','secrets.CORE_REPOSITORY_READ_TOKEN','python -m tools.daily_pages receive','if: always()', 'rm -rf -- "$RUNNER_TEMP/sjekkpris-daily"'):
+        for expected in ('name: github-pages-routine','deployment: false','contents: read','persist-credentials: false','58a549b75113efe4e9494fee0f576cff1dc7482e',"python-version: '3.12'", "'pydantic>=2.9,<3' 'httpx>=0.28,<0.29'",'secrets.CHILLOUT_READ_KEY','secrets.CATALOGUE_PRESENTATION_B64','secrets.CORE_REPOSITORY_READ_TOKEN','python -m tools.daily_pages receive','if: always()', 'rm -rf -- "$RUNNER_TEMP/sjekkpris-daily"'):
             self.assertIn(expected,body)
         for forbidden in ('needs:', 'pages: write', 'id-token:', 'GH_TOKEN:', 'upload-', 'actions/cache', 'configure-pages', 'deploy-pages', 'render', 'compose', 'package_beta', 'preview_design', '_site', 'daily_pages recheck'):
             self.assertNotIn(forbidden,body)

@@ -1,0 +1,73 @@
+{
+  "purpose": "Synthetic wire-admission fixture only, not qualification, publication or live authority. Reuse rich renderer fixtures separately.",
+  "now": "2026-12-28T12:00:00+00:00",
+  "authorized_scope": {
+    "property_id": "fixture",
+    "environment": "test",
+    "locale": "nb",
+    "product_ids": [
+      "prd_keep",
+      "prd_new",
+      "prd_unresolved"
+    ]
+  },
+  "profile_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "delivered_product_ids": [
+    "prd_keep",
+    "prd_new"
+  ],
+  "descriptor": {
+    "export_id": "exp_11111111111111111111111111111111",
+    "revision": 3,
+    "delivery_revision": 1,
+    "created_at": "2026-12-28T12:00:00+00:00",
+    "evaluated_at": "2026-12-28T12:00:00+00:00",
+    "expires_at": "2026-12-29T12:00:00+00:00",
+    "manifest_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "product_count": 2,
+    "payload_product_count": 2,
+    "source_runs": {
+      "synthetic-feed": "synthetic-import-1"
+    },
+    "version": "chillout.catalogue-files.v3",
+    "contract_version": "chillout.catalogue-export.v1",
+    "scope": {
+      "property_id": "fixture",
+      "environment": "test",
+      "locale": "nb",
+      "product_ids_sha256": "82bfea3dbbfd9bc07250bc0686328e5e16c2ac46ceba0cc7fd163374a10378e6"
+    },
+    "payload_bytes": 389,
+    "payload_sha256": "5751b66de16fc053d182740d8ede439ff1f276ea3a074eedf021738b9c02ad87",
+    "selection": {
+      "version": "chillout.catalogue-selection.v1",
+      "profile_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "authorized_scope": {
+        "property_id": "fixture",
+        "environment": "test",
+        "locale": "nb",
+        "product_ids_sha256": "e0090b3c3d4fceafe2e0e9f2aea989ef04db4433c4c4e3facc471c91c35e8068"
+      }
+    },
+    "selection_sha256": "b91fe053fa30295e54c7f2d4e65eab890e53469cbfeb0d8a09290ad6ad68e671",
+    "payload_file_id": "synthetic_file_0"
+  },
+  "payload_utf8": "{\"environment\":\"test\",\"locales\":{\"nb\":{\"catalogue\":{\"products\":[{\"local_slug\":\"keep\",\"namespace\":\"catalogue\"},{\"local_slug\":\"new\",\"namespace\":\"catalogue\"}],\"property_id\":\"fixture\"},\"products\":[{\"excluded\":[],\"identity\":{\"local_slug\":\"keep\",\"namespace\":\"catalogue\"},\"offers\":[]},{\"excluded\":[],\"identity\":{\"local_slug\":\"new\",\"namespace\":\"catalogue\"},\"offers\":[]}]}},\"property_id\":\"fixture\"}",
+  "product_aliases": [
+    {
+      "product_id": "prd_keep",
+      "namespace": "catalogue",
+      "local_slug": "keep"
+    },
+    {
+      "product_id": "prd_new",
+      "namespace": "catalogue",
+      "local_slug": "new"
+    },
+    {
+      "product_id": "prd_unresolved",
+      "namespace": "catalogue",
+      "local_slug": "unresolved"
+    }
+  ]
+}

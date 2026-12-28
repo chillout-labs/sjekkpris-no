@@ -20,7 +20,7 @@ class SourceProbeBoundary(unittest.TestCase):
         body=(ROOT/'.github/workflows/pages.yml').read_text().split('  catalogue-receive-only:\n',1)[0]
         self.assertEqual(body.count('!inputs.source_feed_probe'),4)
         self.assertIn('cron: "30 7 * * 0-6"',body)
-        self.assertIn('ref: 369bc5bd5b781f1566e81a55ccc5a850ac4ad679',body)
+        self.assertIn('ref: 58a549b75113efe4e9494fee0f576cff1dc7482e',body)
     def test_afk_and_existing_guards_hide_values(self):
         with tempfile.TemporaryDirectory() as tmp:
             page=Path(tmp)/'index.html'

@@ -18,7 +18,7 @@ import zlib
 from pathlib import Path, PurePosixPath
 
 from tools.daily_catalogue_job import read_served_receipt, run_once, inventory, checkpoint, publication_receipt
-from tools.daily_catalogue_receiver import render_catalogue, expected_product_routes, product_scope_count
+from tools.daily_catalogue_receiver import render_catalogue, expected_product_routes, product_scope_count, select_presentation, selection_scope
 from tools.owner_release import api, baseline
 
 REPO = 'chillout-labs/sjekkpris-no'
@@ -200,14 +200,52 @@ def download_baseline(root):
     return {'deployment_id': dep, 'run_id': run_id, 'tree': inventory(root/'baseline'), 'served_receipt': served}
 
 
+def presentation_documents(scope_path):
+    return {name: json.loads((scope_path.parent/name).read_text())
+            for name in ('scope.json', 'products.json', 'categories.json')}
+
+
+def receiver_scope(scope_path, metadata=None, payload=None):
+    """Existing exact Scope by default; separately configured selection opt-in."""
+    from chillout.catalogue_files import Scope
+    config = json.loads(scope_path.read_text())
+    limit = config.pop('max_payload_bytes')
+    selection = config.pop('selection', None)
+    config['product_ids'] = tuple(config['product_ids'])
+    upper = Scope(**config)
+    if selection is None:
+        return upper, limit, {}
+    if (not isinstance(selection, dict) or set(selection) != {'version', 'profile_sha256'}
+            or selection['version'] != 'chillout.catalogue-selection.v1'):
+        raise ValueError('selection_configuration_invalid')
+    if metadata is None or payload is None:
+        # Preflight needs only the established byte limit, no inferred authority.
+        return upper, limit, None
+    exact = selection_scope(presentation_documents(scope_path), metadata, payload,
+                            profile_sha256=selection['profile_sha256'])
+    exact['product_ids'] = tuple(exact['product_ids'])
+    return Scope(**exact), limit, dict(authorized_scope=upper,
+                                      profile_sha256=selection['profile_sha256'])
+
+
+def selected_documents(scope_path, metadata, payload, *, baseline_path=None):
+    scope, _, options = receiver_scope(scope_path, metadata, payload)
+    if not options:
+        return None
+    products, categories = set(), set()
+    if baseline_path is not None:
+        from tools.delivery_candidate import inspect
+        _, products, categories = inspect(baseline_path)
+    return select_presentation(presentation_documents(scope_path),
+        {k: getattr(scope, k) for k in ('property_id', 'environment', 'locale', 'product_ids')},
+        payload, published_product_routes=products, published_category_routes=categories)
+
+
 def channel_receiver(scope_path, root):
     print('daily_pages_phase=receiver_import', flush=True)
     from chillout.catalogue_files import Scope, receive
     from chillout.http_catalogue import HttpCatalogue
-    config = json.loads(scope_path.read_text())
-    limit = config.pop('max_payload_bytes')
-    config['product_ids'] = tuple(config['product_ids'])
-    scope = Scope(**config)
+    scope, limit, _ = receiver_scope(scope_path)
     def read():
         print('daily_pages_phase=catalogue_read', flush=True)
         channel = HttpCatalogue(os.environ['CATALOGUE_HTTP_URL'],os.environ['CHILLOUT_READ_KEY'],limit=limit)
@@ -216,7 +254,11 @@ def channel_receiver(scope_path, root):
             import httpx
             channel.client.timeout = httpx.Timeout(180, connect=5)
             channel.preflight()
-            return receive(channel,scope=scope,destination=root/'catalogues',limit=limit)
+            from chillout.catalogue_files import read_json
+            exact, _, options = receiver_scope(scope_path, channel.document, read_json(channel.payload))
+            # The existing verifier checks descriptor, payload checksum, expiry
+            # and exact/upper binding before committing its private checkpoint.
+            return receive(channel,scope=exact,destination=root/'catalogues',limit=limit, **options)
         finally:
             channel.close()
     return read
@@ -226,18 +268,27 @@ def received_catalogue(root):
     """Revalidate private per-run checkpoint; never refetch to paper over a failure."""
     from datetime import UTC, datetime
     from chillout.catalogue_files import Scope, descriptor_check, payload_check
-    config = json.loads((root/'presentation/scope.json').read_text())
-    limit = config.pop('max_payload_bytes')
-    config['product_ids'] = tuple(config['product_ids'])
-    scope = Scope(**config)
-    metadata = descriptor_check((root/'catalogues/current.json').read_bytes(), scope,
-                                now=datetime.now(UTC), limit=limit)
-    path = root/'catalogues'/metadata['export_id']/'catalogue.json'
-    raw = path.read_bytes()
+    from chillout.catalogue_files import read_json
+    from chillout.product_plan import private_read
+    scope_path = root/'presentation/scope.json'
+    _, limit, _ = receiver_scope(scope_path)
+    raw_metadata = private_read(root/'catalogues/current.json', 32*1024)
+    unverified = read_json(raw_metadata)
+    export_id = unverified.get('export_id')
+    if not isinstance(export_id, str) or not re.fullmatch('exp_[a-f0-9]{32}', export_id):
+        raise ValueError('received_catalogue_identity_invalid')
+    path = root/'catalogues'/export_id/'catalogue.json'
+    raw = private_read(path, limit)
+    payload = read_json(raw)
+    scope, _, options = receiver_scope(scope_path, unverified, payload)
+    metadata = descriptor_check(raw_metadata, scope, now=datetime.now(UTC), limit=limit, **options)
     if len(raw) != metadata['payload_bytes'] or hashlib.sha256(raw).hexdigest() != metadata['payload_sha256']:
         raise ValueError('received_catalogue_changed')
     payload_check(raw, scope, limit=limit, expected_count=metadata['payload_product_count'])
-    expected_product_routes(json.loads(raw))
+    if options:
+        selected_documents(scope_path, metadata, payload)
+    else:
+        expected_product_routes(payload)
     return path, metadata
 
 
@@ -297,6 +348,10 @@ def main():
         from tools.daily_catalogue_job import version_key
         if version_key(meta) != saved['result']['catalogue_version_sha256']:
             raise ValueError('catalogue_changed_before_publication')
+        if 'received_metadata_sha256' in saved['result']:
+            from tools.catalogue_content import digest
+            if digest(meta) != saved['result']['received_metadata_sha256']:
+                raise ValueError('catalogue_changed_before_publication')
         if inventory(Path('_site')) != saved['result']['site_tree_sha256']:
             raise ValueError('candidate_changed_before_publication')
         return
@@ -318,10 +373,25 @@ def main():
     received = received_catalogue(root)
     print('daily_pages_phase=baseline', flush=True)
     binding=download_baseline(root)
+    documents = selected_documents(root/'presentation/scope.json', received[1],
+                                   json.loads(received[0].read_bytes()), baseline_path=root/'baseline')
+    render_maps = root/'presentation'
+    if documents is not None:
+        render_maps = root/'selected-presentation'
+        render_maps.mkdir(mode=0o700)
+        for name, value in documents.items():
+            target = render_maps/name
+            target.write_text(json.dumps(value, ensure_ascii=False), encoding='utf-8')
+            target.chmod(0o600)
+        os.environ['CATALOGUE_PRESENTATION_ROOT'] = str(render_maps)
+    os.environ['CATALOGUE_AUTHORIZED_PRESENTATION_ROOT'] = str(root/'presentation')
     print('daily_pages_phase=receive_render', flush=True)
+    from tools.catalogue_content import renderer_inputs
     result=run_once(root=root/'job',receiver=render_catalogue,
                     receive_catalogue=reuse_received_once(received, channel_receiver(root/'presentation/scope.json', root)),
-                    published_receipt=read_served_receipt,expected_product_routes=expected_product_routes)
+                    published_receipt=read_served_receipt,expected_product_routes=expected_product_routes,
+                    semantic_baseline=root/'baseline',presentation_root=render_maps,
+                    renderer_fingerprint=renderer_inputs)
     ready=result['status']=='candidate_ready'
     if ready:
         shutil.copytree(root/'job'/result['site'],'_site')

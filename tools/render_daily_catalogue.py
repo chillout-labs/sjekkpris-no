@@ -74,8 +74,9 @@ def render(catalogue_path, site_path, maps, baseline_path, *, indexable=False):
    return dict(files=files,scope=scope,tree_sha256=hashlib.sha256(json.dumps(files,sort_keys=True).encode()).hexdigest())
  scope=['sjekkpris-no','test','nb'];base=Path(baseline_path);baseline=Inventory.inventory(base,scope,'baseline')
  # Carry the prior receipt through composition; the job replaces it after final source validation.
- if (base/'catalogue-version.json').exists():
-  shutil.copyfile(base/'catalogue-version.json', received/'catalogue-version.json')
+ for receipt in ('catalogue-version.json','catalogue-content.json'):
+  if (base/receipt).exists():
+   shutil.copyfile(base/receipt, received/receipt)
  aliases=compose_catalogue.compose(Inventory,baseline,base,received,out,scope)
  # Private preparation retains noindex and validates the actual registered routes.
  seo=delivery_candidate.prepare(out,navigation_aliases=aliases, indexable=indexable, mutable_pages={p.relative_to(out).as_posix() for p in out.rglob('*.html') if p.relative_to(out).parts[0] in ('p','k','sok','search','kategori') or p.relative_to(out).as_posix()=='index.html'})
