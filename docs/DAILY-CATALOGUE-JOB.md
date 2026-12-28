@@ -248,14 +248,19 @@ post-render current read and pre-publication recheck remain required.
 
 A new hash-only `catalogue-content.json` proof binds the exact payload hash,
 descriptor scope/counts/contract, source binding, expiry, presentation inventory
-and complete public content tree. Only the two fixed proof files are excluded
+the complete renderer/runtime input fingerprint and complete public content tree. Only the two fixed proof files are excluded
 from that tree hash. Export ID, journal/delivery revisions and evaluation time
 alone do not force publication. No fields are deleted from the payload: price,
 stock, shipping, ranking, observation timestamps and future fields all count.
-The renderer still runs, so changed templates, assets, routes or visible dates
-cannot be hidden by an unchanged catalogue receipt. This is a conservative
-publication no-op, not a promise to skip rendering or treat reordered payloads
-as identical. An expiry or source change still produces a candidate.
+Before rendering, the job compares these inputs with the proof in the verified
+actual public baseline. The renderer fingerprint conservatively covers root and
+tools Python files, assets, workflow/dependency declarations, Python/Pillow
+versions, origin/indexability and the authorized presentation inventory. Matching
+inputs plus verified baseline content/receipt, exact routes and a successful new
+current-authority read allow zero render calls. Input mutation during the recheck
+stops. Changed inputs and missing legacy proof use ordinary render/recheck.
+Reordered payloads are not considered identical. An expiry or source change still
+produces a candidate; expired or revoked input is refused by the receiver.
 
 The old six-field publication receipt is unchanged. On `content_unchanged`, the
 job stages the EXACT verified public baseline with `ready=false`, preserving its
@@ -277,19 +282,37 @@ category stops. A retained product must still be delivered with current approved
 presentation/eligibility (including no-offer pages); old prices are never copied
 as a fallback.
 
-**Open producer contract:** this adapter is deliberately NOT called by
-`channel_receiver`, `received_catalogue` or the active daily scope. Master must
-confirm a versioned descriptor/profile contract binding the authorized upper
-set and exact delivered set, plus current authority for retained pages. The
-website must verify that binding before calling this adapter. Existing
-`Scope.product_ids` remains exact, including the active 215-product package;
-payload membership alone never authorizes a scope reduction. No live subset
-delivery or unattended operational PASS is claimed by synthetic tests.
+**Opt-in producer contract:** `chillout.catalogue-files.v3` always uses
+`source_runs`. Its exact `scope` is distinct from
+`selection.authorized_scope`; `selection.version` is
+`chillout.catalogue-selection.v1`. `selection.profile_sha256` matches the
+separately confirmed configuration. `selection_sha256` binds canonical JSON of
+`{selection, scope, payload_sha256, manifest_sha256}`. This is integrity checking,
+not a new grant. The ordinary receiver still checks current authority and expiry.
+
+Opt-in configuration is `scope.json.selection` with exactly `version` and
+`profile_sha256`, inside the existing hash-bound private three-file presentation
+package. Only with this setting are that package's product IDs an upper set.
+No new secret is needed. The site derives exact IDs from the authorized unique
+namespace/local_slug map; standard product details need no product_id field.
+The resulting set must match the descriptor's exact scope hash and counts.
+`receive` and `descriptor_check` get exact Scope plus the separate
+`authorized_scope` and `profile_sha256` arguments. The existing HTTP preflight
+already holds the bytes: no second GET or alternative transport is introduced.
+The full module verifier must support these arguments before opt-in activation.
+
+Private checkpoint validation repeats the same binding checks. After baseline
+verification, the site projects a separate private `selected-presentation`
+directory and refuses any lost public product/category URL. The upper map is
+never overwritten. Existing v1/v2 exact Scope and the active 215 configuration
+are unchanged. No live subset delivery or unattended operational PASS is claimed
+by local synthetic tests. Producer pin and actual pair-fixture verification must
+be recorded before declaring the combined installation package ready.
 
 Regression commands (offline, synthetic):
 
 ```
-PYTHONPATH=.:tests python -m unittest test_catalogue_content test_catalogue_selection test_daily_catalogue_job test_daily_pages test_catalogue_receive_boundary test_declared_catalogue_scope test_compose_catalogue test_delivery_candidate -v
+PYTHONPATH=.:tests python -m unittest test_catalogue_content test_catalogue_selection test_catalogue_selection_boundary test_daily_catalogue_job test_daily_pages test_catalogue_receive_boundary test_declared_catalogue_scope test_compose_catalogue test_delivery_candidate -v
 python -m unittest discover -s .github/scripts -p 'test_*.py' -v
 ```
 

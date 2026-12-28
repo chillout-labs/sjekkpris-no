@@ -23,7 +23,7 @@ def product_scope_count(rows, product_ids):
 
 def select_presentation(authorized, delivered_scope, payload, *,
                         published_product_routes, published_category_routes):
-    """Local contract adapter, NOT wired to HTTP pending producer agreement.
+    """Project a separately verified exact delivery onto authorized presentation.
 
     The caller supplies a separately verified EXACT delivered Scope. Never derive
     authorization from payload membership or reinterpret the existing Scope as
@@ -57,9 +57,9 @@ def select_presentation(authorized, delivered_scope, payload, *,
         raise ValueError('selection_map_collision_or_pending_route')
     locale = payload['locales'][upper['locale']]
     details = locale['products']
-    if (len(details) != len(ids) or {p['product_id'] for p in details} != set(ids)
-            or any(identities.get((p['identity']['namespace'], p['identity']['local_slug']))
-                   != p['product_id'] for p in details)):
+    actual_ids = [identities.get((p['identity']['namespace'], p['identity']['local_slug']))
+                  for p in details]
+    if len(details) != len(ids) or set(actual_ids) != set(ids):
         raise ValueError('selection_delivered_identity_mismatch')
     cards = locale['catalogue']['products']
     if (len(cards) != len(ids) or
@@ -89,6 +89,42 @@ def select_presentation(authorized, delivered_scope, payload, *,
     # Keep scope/property/budget fields exactly; change ONLY explicit membership.
     result['scope.json']['product_ids'] = list(ids)
     return result
+
+
+def selection_scope(authorized, metadata, payload, *, profile_sha256):
+    """Site mapping boundary AFTER existing producer descriptor/payload verifier.
+
+    Opt-in v3 binds the separately configured upper map and profile. This helper
+    does not fetch data, authorize products or replace expiry/revoke validation.
+    """
+    import re
+    from tools.catalogue_content import digest
+    upper = authorized['scope.json']
+    rows = authorized['products.json']['products']
+    product_scope_count(rows, upper['product_ids'])
+    def document(ids):
+        return {k: upper[k] for k in ('property_id', 'environment', 'locale')} | {
+            'product_ids_sha256': digest(sorted(ids))}
+    expected = {'version': 'chillout.catalogue-selection.v1',
+                'profile_sha256': profile_sha256,
+                'authorized_scope': document(upper['product_ids'])}
+    if (metadata.get('version') != 'chillout.catalogue-files.v3'
+            or not isinstance(profile_sha256, str)
+            or not re.fullmatch('[a-f0-9]{64}', profile_sha256)
+            or metadata.get('selection') != expected
+            or metadata.get('selection_sha256') != digest({k: metadata[k] for k in
+                ('selection', 'scope', 'payload_sha256', 'manifest_sha256')})):
+        raise ValueError('selection_binding_mismatch')
+    identities = {(r['namespace'], r['local_slug']): r['product_id'] for r in rows}
+    if len(identities) != len(rows):
+        raise ValueError('selection_map_identity_collision')
+    details = payload['locales'][upper['locale']]['products']
+    ids = [identities.get((p['identity']['namespace'], p['identity']['local_slug'])) for p in details]
+    product_scope_count([{'product_id': i} for i in ids], ids)
+    if (metadata['scope'] != document(ids) or metadata['product_count'] != len(ids)
+            or metadata['payload_product_count'] != len(ids)):
+        raise ValueError('selection_exact_scope_mismatch')
+    return {k: upper[k] for k in ('property_id', 'environment', 'locale')} | {'product_ids': ids}
 
 
 def maps():

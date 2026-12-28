@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from test_declared_catalogue_scope import presentation, payload, unpack
-from tools.daily_catalogue_receiver import select_presentation, expected_product_routes
+from tools.daily_catalogue_receiver import select_presentation, selection_scope, expected_product_routes
 
 
 class SelectionTests(unittest.TestCase):
@@ -18,12 +18,50 @@ class SelectionTests(unittest.TestCase):
         self.upper = presentation(4)
         self.exact = presentation(3)
         self.data = payload(self.exact)
+        for detail in self.data['locales']['nb']['products']:
+            detail.pop('product_id', None)
 
     def select(self, **overrides):
         args = dict(authorized=self.upper, delivered_scope=self.exact['scope.json'], payload=self.data,
                     published_product_routes={'/p/fixture-0/', '/p/fixture-1/'},
                     published_category_routes={'/k/fixture/'})
         return select_presentation(**(args | overrides))
+
+    def metadata(self):
+        from tools.catalogue_content import digest
+        def scope(doc):
+            s = doc['scope.json']
+            return {k: s[k] for k in ('property_id', 'environment', 'locale')} | {
+                'product_ids_sha256': digest(sorted(s['product_ids']))}
+        d = dict(version='chillout.catalogue-files.v3', scope=scope(self.exact),
+                 product_count=3, payload_product_count=3, payload_sha256='b'*64,
+                 manifest_sha256='c'*64, selection=dict(version='chillout.catalogue-selection.v1',
+                 profile_sha256='a'*64, authorized_scope=scope(self.upper)))
+        d['selection_sha256'] = digest({k: d[k] for k in
+            ('selection', 'scope', 'payload_sha256', 'manifest_sha256')})
+        return d
+
+    def test_v3_maps_pid_free_payload_and_binds_exact_and_upper_hashes(self):
+        d = self.metadata()
+        scope = selection_scope(self.upper, d, self.data, profile_sha256='a'*64)
+        self.assertEqual(scope, self.exact['scope.json'])
+        result = self.select(delivered_scope=scope)
+        self.assertEqual(result, self.exact)
+        for field in ('scope', 'selection', 'payload_sha256', 'manifest_sha256'):
+            bad = copy.deepcopy(d)
+            bad[field] = {} if isinstance(bad[field], dict) else 'd'*64
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                selection_scope(self.upper, bad, self.data, profile_sha256='a'*64)
+        for profile in ('', 'b'*64):
+            with self.assertRaises(ValueError):
+                selection_scope(self.upper, d, self.data, profile_sha256=profile)
+        for version in ('chillout.catalogue-files.v1', 'chillout.catalogue-files.v2'):
+            with self.assertRaises(ValueError):
+                selection_scope(self.upper, d | {'version': version}, self.data, profile_sha256='a'*64)
+        bad = copy.deepcopy(self.data)
+        bad['locales']['nb']['products'][0]['identity']['local_slug'] = 'fixture-3'
+        with self.assertRaisesRegex(ValueError, 'exact_scope_mismatch'):
+            selection_scope(self.upper, d, bad, profile_sha256='a'*64)
 
     def test_separate_sets_preserve_rows_and_empty_offer_page_without_mutating_inputs(self):
         before = copy.deepcopy(self.upper)
@@ -40,7 +78,7 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(ids=ids), self.assertRaises(ValueError):
                 self.select(delivered_scope=self.exact['scope.json'] | {'product_ids': ids})
         changed = copy.deepcopy(self.data)
-        changed['locales']['nb']['products'][0]['product_id'] = 'synthetic-1'
+        changed['locales']['nb']['products'][0]['identity']['local_slug'] = 'fixture-1'
         with self.assertRaisesRegex(ValueError, 'delivered_identity_mismatch'):
             self.select(payload=changed)
         with self.assertRaisesRegex(ValueError, 'scope_mismatch'):
@@ -89,6 +127,8 @@ class SelectionTests(unittest.TestCase):
             public = set()
             for count in (215, 216):
                 exact = presentation(count); data = payload(exact)
+                for detail in data['locales']['nb']['products']:
+                    detail.pop('product_id', None)
                 doc = select_presentation(presentation(220), exact['scope.json'], data,
                                           published_product_routes=public,
                                           published_category_routes=set() if not public else {'/k/fixture/'})

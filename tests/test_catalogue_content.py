@@ -40,6 +40,7 @@ class ContentTests(unittest.TestCase):
         fixture(self.baseline)
         self.receipt = None
         self.counter = 0
+        self.renderer_sha = "a" * 64
 
     def run_job(self, **kwargs):
         self.counter += 1
@@ -50,7 +51,8 @@ class ContentTests(unittest.TestCase):
                         receive_catalogue=kwargs.pop('receive', lambda: (self.path, self.metadata)),
                         published_receipt=kwargs.pop('published_receipt', lambda: self.receipt),
                         expected_product_routes=lambda p: {'/p/old/', '/p/new/'},
-                        semantic_baseline=self.baseline, presentation_root=self.maps, **kwargs)
+                        semantic_baseline=self.baseline, presentation_root=self.maps,
+                        renderer_fingerprint=lambda: self.renderer_sha, **kwargs)
 
     def publish_fixture(self):
         result = self.run_job()
@@ -106,6 +108,7 @@ class ContentTests(unittest.TestCase):
         def render(path, out):
             out.mkdir(); fixture(out)
             (out / 'new-style.css').write_text('body {color: black}')
+        self.renderer_sha = 'b' * 64
         self.assertEqual(self.run_job(receiver=render)['status'], 'candidate_ready')
 
     def test_missing_legacy_proof_requires_candidate_and_hash_only_proof(self):
@@ -166,19 +169,52 @@ class ContentTests(unittest.TestCase):
         with patch.dict(os.environ, {'CATALOGUE_PRESENTATION_ROOT': str(self.maps),
                                      'CATALOGUE_BASELINE_ROOT': str(self.baseline),
                                      'CHILLOUT_ORIGIN': 'https://chillout.example.invalid'}):
-            args = dict(receiver=render_catalogue, receive_catalogue=lambda: (self.path, self.metadata),
+            renderer = Mock(wraps=render_catalogue)
+            from tools.catalogue_content import renderer_inputs
+            args = dict(receiver=renderer, receive_catalogue=lambda: (self.path, self.metadata),
                         published_receipt=lambda: self.receipt, expected_product_routes=expected_product_routes,
-                        semantic_baseline=self.baseline, presentation_root=self.maps)
+                        semantic_baseline=self.baseline, presentation_root=self.maps, renderer_fingerprint=renderer_inputs)
             first = run_once(root=self.root / 'real-1', **args)
             shutil.rmtree(self.baseline)
             shutil.copytree(self.root / 'real-1' / first['site'], self.baseline)
             self.receipt = publication_receipt(self.metadata)
             before = inventory(self.baseline)
-            self.metadata |= dict(export_id='exp_synthetic2', delivery_revision=2,
-                                  evaluated_at='2026-12-01T05:00:00Z')
-            second = run_once(root=self.root / 'real-2', **args)
-            self.assertEqual(second['status'], 'content_unchanged')
-            self.assertEqual(inventory(self.baseline), before)
+            renderer.reset_mock()
+            for index in range(2, 6):
+                self.metadata |= dict(export_id=f'exp_synthetic{index}', delivery_revision=index,
+                                      revision=index, manifest_sha256=str(index)*64,
+                                      evaluated_at=f'2026-12-01T0{index+4}:00:00Z')
+                second = run_once(root=self.root / f'real-{index}', **args)
+                self.assertEqual(second['status'], 'content_unchanged')
+                self.assertEqual(inventory(self.baseline), before)
+            renderer.assert_not_called()
+
+    def test_renderer_fingerprint_binds_code_assets_runtime_and_options(self):
+        from tools.catalogue_content import renderer_inputs
+        a = renderer_inputs()
+        with patch.dict(os.environ, {'CATALOGUE_INDEXABLE': 'true',
+                                     'CHILLOUT_ORIGIN': 'https://synthetic.invalid'}):
+            self.assertNotEqual(a, renderer_inputs())
+        with patch('platform.python_version', return_value='synthetic-runtime'):
+            self.assertNotEqual(a, renderer_inputs())
+        with patch('importlib.metadata.version', return_value='synthetic-pillow'):
+            self.assertNotEqual(a, renderer_inputs())
+        with patch.object(Path, 'read_bytes', return_value=b'synthetic changed source or asset'):
+            self.assertNotEqual(a, renderer_inputs())
+
+    def test_noop_checks_current_authority_before_skipping_renderer(self):
+        self.publish_fixture()
+        for failure in ('catalogue_file_expired_or_future', 'catalogue_read_revoked',
+                        'catalogue_not_current'):
+            renderer = Mock(side_effect=AssertionError('must not render'))
+            read = Mock(side_effect=[(self.path, self.metadata), ValueError(failure)])
+            with self.subTest(failure=failure), self.assertRaisesRegex(ValueError, failure):
+                self.run_job(receive=read, receiver=renderer)
+            renderer.assert_not_called()
+        renderer = Mock(side_effect=AssertionError('must not render'))
+        result = self.run_job(receiver=renderer)
+        self.assertEqual(result['status'], 'content_unchanged')
+        renderer.assert_not_called()
 
     def test_daily_noop_stages_exact_baseline_and_outputs_not_ready(self):
         from contextlib import redirect_stdout
@@ -197,6 +233,7 @@ class ContentTests(unittest.TestCase):
                   patch.object(daily_pages, 'api', return_value={'workflow_runs': []}),
                   patch.object(daily_pages, 'received_catalogue', return_value=(self.path, self.metadata)),
                   patch.object(daily_pages, 'download_baseline', return_value={}),
+                  patch.object(daily_pages, 'selected_documents', return_value=None),
                   patch.object(daily_pages, 'channel_receiver'),
                   patch.object(daily_pages, 'run_once', return_value={'status': 'content_unchanged', 'seconds': 1}) as run,
                   redirect_stdout(io.StringIO())):

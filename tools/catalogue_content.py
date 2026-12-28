@@ -23,7 +23,38 @@ def content_tree(root):
     return inventory(root, exclude=(RECEIPT_NAME, CONTENT_NAME))
 
 
-def content_proof(path, metadata, presentation_root, site):
+def renderer_inputs():
+    """Hash site-owned code/assets, runtime versions and non-secret render options.
+
+    Deliberately over-inclusive: a changed helper must never leave stale HTML.
+    No credentials, volatile cache files or private per-run data participate.
+    """
+    import platform
+    import importlib.metadata
+    import os
+    root = Path(__file__).resolve().parents[1]
+    files = set(root.glob('*.py')) | set((root / 'tools').rglob('*.py'))
+    files |= {p for p in (root / 'assets').rglob('*') if p.is_file()}
+    files |= set((root / '.github/workflows').glob('*.yml'))
+    files |= set(root.glob('*requirements*.txt'))
+    rows = []
+    for path in sorted(files):
+        if path.is_symlink():
+            raise ValueError('catalogue_renderer_input_symlink')
+        rows.append((path.relative_to(root).as_posix(), hashlib.sha256(path.read_bytes()).hexdigest()))
+    try:
+        pillow_version = importlib.metadata.version('Pillow')
+    except importlib.metadata.PackageNotFoundError:
+        pillow_version = None  # Optional; the daily renderer uses the standard library.
+    return digest({'files': rows, 'python': platform.python_version(),
+                   'authorized_presentation': inventory(Path(os.environ['CATALOGUE_AUTHORIZED_PRESENTATION_ROOT']))
+                       if os.environ.get('CATALOGUE_AUTHORIZED_PRESENTATION_ROOT') else None,
+                   'pillow': pillow_version,
+                   'origin': os.environ.get('CHILLOUT_ORIGIN', ''),
+                   'indexable': os.environ.get('CATALOGUE_INDEXABLE') == 'true'})
+
+
+def content_proof(path, metadata, presentation_root, site, renderer_sha256=None):
     raw = Path(path).read_bytes()
     if hashlib.sha256(raw).hexdigest() != metadata["payload_sha256"]:
         raise ValueError("catalogue_content_input_changed")
@@ -36,6 +67,9 @@ def content_proof(path, metadata, presentation_root, site):
         "expires_at", "payload_sha256",
     )}
     basis.update(source_metadata(metadata))
+    if metadata.get('selection') is not None:
+        basis['selection'] = metadata['selection']
+    basis['renderer_sha256'] = renderer_sha256
     basis["presentation_sha256"] = inventory(Path(presentation_root))
     return {
         "version": VERSION,
