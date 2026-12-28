@@ -32,7 +32,7 @@ class ReceiveOnlyBoundary(unittest.TestCase):
             self.assertFalse(enabled('catalogue-receive-only', **({'receive':True}|overrides)))
 
     def test_default_and_schedule_preserved(self):
-        self.assertIn('cron: "30 7 * * 0-6"', WORKFLOW)
+        self.assertIn('cron: "30 7,11,15,19 * * 0-6"', WORKFLOW)
         self.assertIn("cancel-in-progress: false", WORKFLOW)
         self.assertRegex(WORKFLOW, r'catalogue_receive_only:\n.*\n        type: boolean\n        default: false')
         self.assertTrue(enabled('test', event='schedule'))
