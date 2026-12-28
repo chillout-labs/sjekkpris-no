@@ -309,6 +309,28 @@ are unchanged. No live subset delivery or unattended operational PASS is claimed
 by local synthetic tests. Producer pin and actual pair-fixture verification must
 be recorded before declaring the combined installation package ready.
 
+The reviewable receiver pin is `58a549b75113efe4e9494fee0f576cff1dc7482e`.
+Both catalogue jobs use the same full repository checkout and existing
+`pydantic>=2.9,<3`, `httpx>=0.28,<0.29` dependencies. The actual import closure
+includes `catalogue_files`, `http_catalogue`, `catalogue_diagnostics`,
+`export_contract`, `product_plan`, `taxonomy.model`, `locales` and package
+initializers. Do not copy only the verifier file or omit the locale helper.
+
+The explicit offline pair suite imports these real private modules from a
+separate authorized checkout. Only HTTP transport and fixture time are replaced;
+the real verifier and atomic checkpoint execute. The shared wire fixture is
+synthetic and does not establish live authority. The rich site fixture separately
+exercises 215-page rendering, four later transport identities with zero renders,
+retained no-offer HTML, and refusal to drop a published member. Run:
+
+```
+PYTHONPATH=.:tests:/path/to/authorized-core/src python -m unittest discover -s tests/integration -v
+```
+
+This explicit suite is separate from public PR CI, which has no private checkout
+or credentials. Failure to provide the pinned dependency is an import failure,
+never a skipped or claimed successful pair test. No live API call is made.
+
 Regression commands (offline, synthetic):
 
 ```
