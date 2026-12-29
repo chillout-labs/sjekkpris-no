@@ -197,7 +197,9 @@ def download_baseline(root):
     receipt = root / 'baseline/catalogue-version.json'
     if (json.loads(receipt.read_text()) if receipt.exists() else None) != served:
         raise ValueError('baseline_served_receipt_mismatch')
+    print('daily_pages_phase=baseline_identity', flush=True)
     baseline(REPO, dep)
+    print('daily_pages_phase=baseline_inventory', flush=True)
     return {'deployment_id': dep, 'run_id': run_id, 'tree': inventory(root/'baseline'), 'served_receipt': served}
 
 
@@ -380,6 +382,7 @@ def main():
     received = received_catalogue(root)
     print('daily_pages_phase=baseline', flush=True)
     binding=download_baseline(root)
+    print('daily_pages_phase=selection', flush=True)
     documents = selected_documents(root/'presentation/scope.json', received[1],
                                    json.loads(received[0].read_bytes()), baseline_path=root/'baseline')
     render_maps = root/'presentation'
@@ -411,9 +414,31 @@ def main():
     print(json.dumps({'status':result['status'],'seconds':result['seconds']}))
 
 
-if __name__=='__main__':
+# Only these fixed, site-owned guard codes may cross into public CI logs.
+# Never print arbitrary verifier/HTTP/subprocess exception text or arguments.
+PUBLIC_STOP_REASONS = frozenset({
+    'catalogue_publication_receipt_unavailable',
+    'catalogue_publication_receipt_invalid',
+    'baseline_served_receipt_mismatch',
+    'public_baseline_changed',
+    'public_baseline_unverified',
+    'selection_public_product_retention_required',
+    'selection_public_category_retention_required',
+})
+
+
+def cli():
     try:
         main()
-    except Exception:
+    except Exception as error:
         # Public CI logs never contain catalogue/scope, subprocess output or credentials.
+        reason = 'unclassified'
+        if (type(error) is ValueError and len(error.args) == 1
+                and type(error.args[0]) is str and error.args[0] in PUBLIC_STOP_REASONS):
+            reason = error.args[0]
+        print('daily_pages_stop_reason=' + reason, flush=True)
         sys.exit('daily_pages_stopped; reconcile publication outcome before retry')
+
+
+if __name__=='__main__':
+    cli()
