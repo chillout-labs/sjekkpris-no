@@ -3,6 +3,7 @@ name: Verify Pages candidate and approved owner release
 # Push and merge verify only. Explicit owner release is gated by github-pages.
 # Routine catalogue publication is separately activation-gated below; no Core impersonation.
 
+run-name: ${{ inputs.catalogue_signal_id != '' && format('catalogue-ready:{0}', inputs.catalogue_signal_id) || github.event.head_commit.message || github.event.pull_request.title || github.workflow }}
 on:
   schedule:
     - cron: "30 7,11,15,19 * * 0-6"
@@ -10,6 +11,31 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      catalogue_property_id:
+        description: 'Optional ready notification catalogue_property_id'
+        type: string
+        required: false
+        default: ''
+      catalogue_export_id:
+        description: 'Optional ready notification catalogue_export_id'
+        type: string
+        required: false
+        default: ''
+      catalogue_export_revision:
+        description: 'Optional ready notification catalogue_export_revision'
+        type: string
+        required: false
+        default: ''
+      catalogue_manifest_sha256:
+        description: 'Optional ready notification catalogue_manifest_sha256'
+        type: string
+        required: false
+        default: ''
+      catalogue_signal_id:
+        description: 'Optional ready notification catalogue_signal_id'
+        type: string
+        required: false
+        default: ''
       catalogue_receive_only:
         description: "Receive qualified catalogue only; no build or publication"
         type: boolean
@@ -70,6 +96,8 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.12"
+      - name: Validate ready notification before operative jobs
+        run: python -m tools.catalogue_ready_signal
       - name: Classify complete event diff
         id: changes
         run: python .github/scripts/site_changes.py
@@ -361,6 +389,8 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.12'
+      - name: Validate ready notification before private receive
+        run: python -m tools.catalogue_ready_signal
       - name: Install existing HTTP receiver model dependency
         run: |
           pip install 'pydantic>=2.9,<3' 'httpx>=0.28,<0.29'
@@ -413,4 +443,3 @@ jobs:
             --property sjekkpris-no --feed owlet \
             --destination "$checkpoint_dir/source.json"
       # No artifact/cache upload, output payload, renderer, compose or publication.
-
