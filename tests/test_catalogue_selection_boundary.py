@@ -47,11 +47,42 @@ class SelectionBoundaryTests(unittest.TestCase):
             'chillout.http_catalogue': types.SimpleNamespace(HttpCatalogue=Mock(return_value=self.channel)),
         }
 
-    def read(self):
+    def read(self, event_context=None):
+        # Synthetic catalogue tests must never consume the runner's live event.
+        context = {'GITHUB_EVENT_NAME': 'schedule', 'GITHUB_EVENT_PATH': ''}
+        context.update(event_context or {})
         with patch.dict('sys.modules', self.modules), patch.dict(os.environ, {
+                **context,
                 'CATALOGUE_HTTP_URL': 'https://synthetic.invalid/daily-catalogue',
-                'CHILLOUT_READ_KEY': 'synthetic-not-a-real-credential'}):
+                'CHILLOUT_READ_KEY': 'synthetic-not-a-real-credential'}, clear=True):
             return daily_pages.channel_receiver(self.scope_path, self.root)()
+
+    def test_runner_dispatch_event_is_not_inherited(self):
+        with patch.dict(os.environ, {'GITHUB_EVENT_NAME': 'workflow_dispatch',
+                'GITHUB_EVENT_PATH': str(self.root/'must-not-read.json')}):
+            self.read()
+            self.assertEqual(os.environ['GITHUB_EVENT_NAME'], 'workflow_dispatch')
+        self.receive.assert_called_once()
+
+    def test_explicit_dispatch_binds_descriptor_before_receive(self):
+        from test_catalogue_ready_signal import ReadySignalTests
+        fixture = ReadySignalTests(); fixture.setUp()
+        self.metadata.update({k: fixture.descriptor[k] for k in
+                              ('export_id', 'revision', 'manifest_sha256')})
+        from tools.catalogue_content import digest
+        self.metadata['selection_sha256'] = digest({k:self.metadata[k] for k in
+            ('selection','scope','payload_sha256','manifest_sha256')})
+        event = self.root/'event.json'
+        event.write_text(json.dumps({'inputs': fixture.inputs}))
+        context = fixture.context | {'GITHUB_EVENT_PATH': str(event)}
+        self.read(context)
+        self.receive.assert_called_once()
+        self.receive.reset_mock()
+        self.channel.document = self.metadata | {'revision': 4}
+        with self.assertRaisesRegex(ValueError, 'catalogue_signal_descriptor'):
+            self.read(context)
+        self.receive.assert_not_called()
+        self.assertEqual(self.channel.close.call_count, 2)
 
     def test_opt_in_calls_existing_verifier_with_distinct_exact_upper_and_profile(self):
         self.read()
@@ -92,3 +123,4 @@ class SelectionBoundaryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'public_product_retention_required'):
                 daily_pages.selected_documents(self.scope_path, self.metadata, self.payload,
                                                baseline_path=self.root/'verified-baseline')
+
