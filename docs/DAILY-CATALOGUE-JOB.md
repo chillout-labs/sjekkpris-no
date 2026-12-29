@@ -346,3 +346,39 @@ own maps, authority and producer agreement. No private platform evidence or code
 is part of this website change. Rollback remains the existing verified artifact
 and owner-release process; this PR performs no rollback or operational action.
 
+### Distinguish baseline failures from selection retention
+
+The CLI's final `daily_pages_stopped` line is deliberately generic. It is not
+evidence that `reconcile_runs` failed. Read the LAST entered phase: receipt read
+and artifact comparison (`baseline_receipt`), current deployment confirmation
+(`baseline_identity`), baseline inventory (`baseline_inventory`), or explicit
+membership/route preservation (`selection`). A small exact allowlist of fixed
+site-owned guard codes is emitted as `daily_pages_stop_reason`; all other
+exceptions remain `unclassified`. Exception text, paths, payloads, HTTP bodies,
+subprocess output and credentials must never be logged. No retry is introduced.
+
+A verified delivery may be a subset of its authorized upper map, but it must
+still cover every published product/category route. A smaller delivery cannot
+replace an established public catalogue merely because descriptor verification
+passed. The producer must supply current qualified retained presentation,
+including a no-offer member when appropriate. The site cannot invent authority,
+expand the verified scope, delete a public route, or reuse stale offers/HTML to
+make the job pass. Receipt or deployment mismatch must still stop first.
+
+The 2026-12-29 investigation and historical uncertainty are recorded in the
+[existing coordination evidence](https://github.com/chillout-labs/chillout-platform/pull/309#issuecomment-8191622379).
+Old generic logs cannot retrospectively establish which exception occurred;
+successful present-day baseline reads are not proof of the historical HTTP
+response. Synthetic regressions cover baseline mismatch/change, missing public
+membership before render/no-op, complete retained no-offer presentation, and
+sanitized stop reporting:
+
+```
+PYTHONPATH=.:tests python -m unittest test_daily_pages_stop test_daily_pages test_catalogue_selection_boundary test_catalogue_content
+```
+
+This diagnostic change requires no verifier pin, workflow, cron, secret, profile,
+scope or checkpoint migration. Rollback is the inverse of this code/test/doc diff
+on the reviewed main; it restores the old generic diagnostics without changing
+public bytes or private/runtime state. A code rollback does not resolve a
+producer's missing qualified member and grants no rerun/publication authority.
