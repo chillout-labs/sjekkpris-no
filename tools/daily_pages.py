@@ -20,6 +20,7 @@ from pathlib import Path, PurePosixPath
 from tools.daily_catalogue_job import read_served_receipt, run_once, inventory, checkpoint, publication_receipt
 from tools.daily_catalogue_receiver import render_catalogue, expected_product_routes, product_scope_count, select_presentation, selection_scope
 from tools.owner_release import api, baseline
+from tools.catalogue_ready_signal import expected_signal, bind_scope, bind_descriptor
 
 REPO = 'chillout-labs/sjekkpris-no'
 MAX = 576 * 1024 * 1024
@@ -246,6 +247,8 @@ def channel_receiver(scope_path, root):
     from chillout.catalogue_files import Scope, receive
     from chillout.http_catalogue import HttpCatalogue
     scope, limit, _ = receiver_scope(scope_path)
+    expected = expected_signal()
+    bind_scope(expected, scope)
     def read():
         print('daily_pages_phase=catalogue_read', flush=True)
         channel = HttpCatalogue(os.environ['CATALOGUE_HTTP_URL'],os.environ['CHILLOUT_READ_KEY'],limit=limit)
@@ -258,7 +261,9 @@ def channel_receiver(scope_path, root):
             exact, _, options = receiver_scope(scope_path, channel.document, read_json(channel.payload))
             # The existing verifier checks descriptor, payload checksum, expiry
             # and exact/upper binding before committing its private checkpoint.
-            return receive(channel,scope=exact,destination=root/'catalogues',limit=limit, **options)
+            result = receive(channel,scope=exact,destination=root/'catalogues',limit=limit, **options)
+            bind_descriptor(expected, result[1])
+            return result
         finally:
             channel.close()
     return read
@@ -289,6 +294,7 @@ def received_catalogue(root):
         selected_documents(scope_path, metadata, payload)
     else:
         expected_product_routes(payload)
+    bind_descriptor(expected_signal(), metadata)
     return path, metadata
 
 
@@ -410,4 +416,3 @@ if __name__=='__main__':
     except Exception:
         # Public CI logs never contain catalogue/scope, subprocess output or credentials.
         sys.exit('daily_pages_stopped; reconcile publication outcome before retry')
-
