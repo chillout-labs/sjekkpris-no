@@ -68,7 +68,7 @@ class ReadySignalTests(unittest.TestCase):
                 self.assertIsNone(signal.expected_signal())
 
     def test_channel_checks_each_read_and_closes_on_mismatch(self):
-        channel=MagicMock();channel.document={};channel.payload=b'{}'
+        channel=MagicMock();channel.document=self.descriptor;channel.payload=b'{}'
         receiver=MagicMock(return_value=(Path('private'),self.descriptor))
         modules={'chillout':MagicMock(), 'chillout.catalogue_files':MagicMock(receive=receiver),
                  'chillout.http_catalogue':MagicMock(HttpCatalogue=MagicMock(return_value=channel))}
@@ -84,6 +84,48 @@ class ReadySignalTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'expired_or_revoked'):
                 read()
             self.assertEqual(channel.close.call_count,3)
+
+    def test_preflight_mismatch_preserves_private_checkpoint_before_receive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            current=root/'catalogues/current.json'
+            current.parent.mkdir()
+            current.write_bytes(b'{"previous":"checkpoint"}')
+            delivery=current.parent/'previous/catalogue.json'
+            delivery.parent.mkdir()
+            delivery.write_bytes(b'{"previous":"private delivery"}')
+            before={p.relative_to(root):p.read_bytes() for p in root.rglob('*') if p.is_file()}
+            def commit_checkpoint(*args, **kwargs):
+                current.write_bytes(b'{"unexpected":"replacement"}')
+                delivery.write_bytes(b'{"unexpected":"delivery mutation"}')
+                return delivery,self.descriptor
+            receiver=MagicMock(side_effect=commit_checkpoint)
+            channel=MagicMock()
+            channel.document=self.descriptor|{'revision':4}
+            channel.payload=b'{}'
+            modules={'chillout':MagicMock(),
+                     'chillout.catalogue_files':MagicMock(receive=receiver),
+                     'chillout.http_catalogue':MagicMock(HttpCatalogue=MagicMock(return_value=channel))}
+            scope=SimpleNamespace(property_id='sjekkpris-no',environment='test')
+            with patch.dict('sys.modules',modules),patch.dict(os.environ,{'CATALOGUE_HTTP_URL':'https://example.invalid','CHILLOUT_READ_KEY':'synthetic'}),patch.object(daily_pages,'receiver_scope',return_value=(scope,1024,{})),patch.object(daily_pages,'expected_signal',return_value=self.scope):
+                read=daily_pages.channel_receiver(Path('scope'),root)
+                # Both initial receive and a subsequent current read fail before commit.
+                for intermediate in (False, True):
+                    if intermediate:
+                        channel.document=self.descriptor
+                        read()  # Establish a verified checkpoint before the later mismatch.
+                        receiver.assert_called_once()
+                        receiver.reset_mock()
+                        before={p.relative_to(root):p.read_bytes()
+                                for p in root.rglob('*') if p.is_file()}
+                        channel.document=self.descriptor|{'revision':4}
+                    with self.assertRaisesRegex(ValueError,'catalogue_signal_descriptor'):
+                        read()
+                    receiver.assert_not_called()
+                    self.assertEqual(before,{p.relative_to(root):p.read_bytes()
+                                             for p in root.rglob('*') if p.is_file()})
+                self.assertEqual(channel.preflight.call_count,3)
+                self.assertEqual(channel.close.call_count,3)
 
     def test_bad_signal_stops_before_http(self):
         modules={'chillout':MagicMock(), 'chillout.catalogue_files':MagicMock(),

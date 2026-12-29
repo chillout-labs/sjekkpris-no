@@ -257,6 +257,7 @@ def channel_receiver(scope_path, root):
             import httpx
             channel.client.timeout = httpx.Timeout(180, connect=5)
             channel.preflight()
+            bind_descriptor(expected, channel.document)
             from chillout.catalogue_files import read_json
             exact, _, options = receiver_scope(scope_path, channel.document, read_json(channel.payload))
             # The existing verifier checks descriptor, payload checksum, expiry
