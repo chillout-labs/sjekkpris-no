@@ -1,5 +1,6 @@
 """Homepage-only release. Existing product rendering stays unchanged."""
 from analytics_consent import head_markup as gtm_head_markup, body_markup as gtm_body_markup, footer_link as gtm_footer_link
+from brand_assets import brand_head, brand_link, write_brand_assets
 
 from html import escape as e
 import json
@@ -19,10 +20,10 @@ def page(title: str, body: str, *, base: str, noindex: bool, home: bool = False,
 <html lang="nb"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light">{robots}<title>{e(title)}</title>
-<link rel="stylesheet" href="{e(base)}{css_name}">{gtm_head_markup()}</head><body>
+<link rel="stylesheet" href="{e(base)}{css_name}">{brand_head(base)}{gtm_head_markup()}</head><body>
 <a class="sp-skip" href="#main">Hopp til innhold</a>
 <header class="sp-header"><div class="sp-shell sp-topbar">
-<a class="sp-brand" href="{e(base)}" aria-label="SjekkPris – forsiden"><span>S</span>jekkPris</a>
+{brand_link(base)}
 <p class="sp-tagline">Smartere valg. Mer for pengene.</p>
 {header_search}
 <details class="sp-menu"><summary>{ui_icon('menu')}<span>Meny</span></summary>
@@ -41,6 +42,7 @@ def home_money(amount):
 
 
 def write_home(client_products, out, *, base, noindex, day, segment, categories=None):
+    write_brand_assets(out, base)
     products = client_products
     categories = categories or {}
     navigation = category_navigation(categories,base)

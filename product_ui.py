@@ -79,6 +79,8 @@ header.sp-header { position:relative; padding:0; border-bottom:1px solid var(--s
 .sp-topbar { display:flex; align-items:center; gap:32px; min-height:90px }
 a.sp-brand,a.sp-brand:visited { display:block; flex-shrink:0; font-size:34px; line-height:1; letter-spacing:-1.8px; font-weight:800; color:var(--sp-ink); text-decoration:none; white-space:nowrap }
 .sp-brand span { color:var(--sp-green) }
+.sp-brand img { display:block; width:174px; height:auto; max-width:100% }
+@media(max-width:767px) { .sp-brand img { width:150px } }
 p.sp-tagline { font-size:12px; margin:0; padding-left:20px; border-left:1px solid #c6d1df; white-space:nowrap }
 .sp-search { flex:1; min-width:0; max-width:580px; display:flex; align-items:center; gap:10px; margin-left:auto; border:1px solid #ced8e4; background:white; border-radius:26px; padding:0 5px 0 16px; min-height:48px }
 .sp-search input { width:100%; min-width:0; flex:1; height:44px; padding:0; border:0; border-radius:0; background:none; color:var(--sp-ink); font:14px Arial,Helvetica,sans-serif }
