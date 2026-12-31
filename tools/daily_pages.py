@@ -20,7 +20,8 @@ from pathlib import Path, PurePosixPath
 from tools.daily_catalogue_job import read_served_receipt, run_once, inventory, checkpoint, publication_receipt
 from tools.daily_catalogue_receiver import render_catalogue, expected_product_routes, product_scope_count, select_presentation, selection_scope
 from tools.owner_release import api, baseline
-from tools.catalogue_ready_signal import expected_signal, bind_scope, bind_descriptor
+from tools.catalogue_ready_signal import expected_signal, bind_scope, bind_descriptor, event_inputs, validate
+from tools.catalogue_outcome import serialize_outcome
 
 REPO = 'chillout-labs/sjekkpris-no'
 MAX = 576 * 1024 * 1024
@@ -200,7 +201,9 @@ def download_baseline(root):
     print('daily_pages_phase=baseline_identity', flush=True)
     baseline(REPO, dep)
     print('daily_pages_phase=baseline_inventory', flush=True)
-    return {'deployment_id': dep, 'run_id': run_id, 'tree': inventory(root/'baseline'), 'served_receipt': served}
+    return {'deployment_id': dep, 'run_id': run_id, 'artifact_id': artifact['id'],
+            'artifact_sha256': artifact['digest'].removeprefix('sha256:'),
+            'tree': inventory(root/'baseline'), 'served_receipt': served}
 
 
 def presentation_documents(scope_path):
@@ -339,6 +342,50 @@ def reuse_received_once(received, read_current):
     return read
 
 
+def _stage_outcome(root, *, inputs, descriptor, result, binding, served, outcome, pages_artifact_id):
+    wire = serialize_outcome(inputs=inputs, context=os.environ, descriptor=descriptor,
+                             result=result, baseline=binding, served_receipt=served,
+                             outcome=outcome, pages_artifact_id=pages_artifact_id)
+    # Keep one canonical member outside the public site and private input tree.
+    destination = root.parent / 'catalogue-outcome.json'
+    with destination.open('xb') as stream:
+        stream.write(wire)
+    # The name and member must refer to the same checked signal, even on schedule.
+    with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+        output.write('outcome_signal_id=' + json.loads(wire)['signal_id'] + '\n')
+
+
+def stage_verified_noop(root, descriptor, result, binding):
+    inputs = event_inputs()
+    if os.environ.get('GITHUB_EVENT_NAME') != 'schedule' and not validate(inputs, os.environ):
+        return
+    # run_once already verified the served receipt and rechecked the inputs.
+    if inventory(Path('_site')) != binding['tree']:
+        raise ValueError('public_baseline_changed')
+    _stage_outcome(root, inputs=inputs, descriptor=descriptor, result=result, binding=binding,
+                   served=binding['served_receipt'], outcome='verified_noop', pages_artifact_id=None)
+
+
+def verify_publication(root, *, pages_artifact_id=None):
+    saved = json.loads((root/'release.json').read_text())
+    expected = json.loads(Path('_site/catalogue-version.json').read_text())
+    served = read_served_receipt()
+    if served != expected:
+        raise ValueError('published_receipt_not_observed_no_automatic_retry')
+    # Existing verification also runs without a supplied Pages artifact ID.
+    if pages_artifact_id is None:
+        return
+    inputs = event_inputs()
+    if os.environ.get('GITHUB_EVENT_NAME') != 'schedule' and not validate(inputs, os.environ):
+        return
+    if inventory(Path('_site')) != saved['result']['site_tree_sha256']:
+        raise ValueError('candidate_changed_before_publication')
+    _, descriptor = received_catalogue(root)
+    _stage_outcome(root, inputs=inputs, descriptor=descriptor, result=saved['result'],
+                   binding=saved['baseline'], served=served, outcome='published',
+                   pages_artifact_id=pages_artifact_id)
+
+
 def main():
     root = Path(os.environ['RUNNER_TEMP'])/'sjekkpris-daily'
     if (os.environ['GITHUB_REPOSITORY'] != REPO or os.environ['GITHUB_REF'] != 'refs/heads/main'
@@ -366,10 +413,8 @@ def main():
         return
     if sys.argv[1:] == ['verify']:
         print('daily_pages_phase=verify', flush=True)
-        saved = json.loads((root/'release.json').read_text())
-        expected = json.loads(Path('_site/catalogue-version.json').read_text())
-        if read_served_receipt() != expected:
-            raise ValueError('published_receipt_not_observed_no_automatic_retry')
+        artifact_id = os.environ.get('PAGES_EXPECTED_ARTIFACT_ID')
+        verify_publication(root, pages_artifact_id=int(artifact_id) if artifact_id else None)
         print('Published catalogue version verified.')
         return
     if sys.argv[1:]:
@@ -409,6 +454,7 @@ def main():
     else:
         # Retain exact served baseline artifact even for a successful no-op run.
         shutil.copytree(root/'baseline','_site')
+        stage_verified_noop(root, received[1], result, binding)
     with open(os.environ['GITHUB_OUTPUT'],'a') as output:
         output.write('ready='+str(ready).lower()+'\n')
     print(json.dumps({'status':result['status'],'seconds':result['seconds']}))
