@@ -222,14 +222,19 @@ class ContentTests(unittest.TestCase):
         from tools import daily_pages
         root = self.root / 'sjekkpris-daily'; root.mkdir()
         shutil.copytree(self.baseline, root / 'baseline')
+        # This test covers an ordinary manual run without a ready signal.
+        # The scheduled outcome path has its own complete baseline fixture.
+        event = self.root / 'event.json'
+        event.write_text(json.dumps({'inputs': {'daily_catalogue': True}}), encoding='utf-8')
         env = dict(RUNNER_TEMP=str(self.root), GITHUB_REPOSITORY=daily_pages.REPO,
+                   GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_EVENT_PATH=str(event),
                    GITHUB_REF='refs/heads/main', GITHUB_RUN_ATTEMPT='1',
                    GITHUB_RUN_ID='20', CATALOGUE_DAILY_ENABLED='true',
                    GITHUB_OUTPUT=str(self.root / 'output'))
         cwd = Path.cwd()
         try:
             os.chdir(self.root)
-            with (patch.dict(os.environ, env), patch.object(sys, 'argv', ['daily_pages']),
+            with (patch.dict(os.environ, env, clear=True), patch.object(sys, 'argv', ['daily_pages']),
                   patch.object(daily_pages, 'api', return_value={'workflow_runs': []}),
                   patch.object(daily_pages, 'received_catalogue', return_value=(self.path, self.metadata)),
                   patch.object(daily_pages, 'download_baseline', return_value={}),
@@ -242,5 +247,6 @@ class ContentTests(unittest.TestCase):
             self.assertEqual(inventory(self.root / '_site'), inventory(root / 'baseline'))
             self.assertEqual((self.root / 'output').read_text(), 'ready=false\n')
             self.assertFalse((root / 'release.json').exists())
+            self.assertFalse((self.root / 'catalogue-outcome.json').exists())
         finally:
             os.chdir(cwd)
