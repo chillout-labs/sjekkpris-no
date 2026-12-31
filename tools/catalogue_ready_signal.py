@@ -11,6 +11,11 @@ FIELDS = ('catalogue_property_id', 'catalogue_export_id', 'catalogue_export_revi
 REPO = 'chillout-labs/sjekkpris-no'
 
 
+def signal_id(scope):
+    return hashlib.sha256(json.dumps(scope, sort_keys=True, separators=(',', ':'),
+                                     ensure_ascii=False).encode('utf-8')).hexdigest()
+
+
 def validate(inputs, context):
     values = [inputs.get(k, '') for k in FIELDS]
     if all(v == '' for v in values):
@@ -41,22 +46,46 @@ def validate(inputs, context):
     scope = dict(property_id=prop, environment='test', export_id=export,
                  revision=int(revision), manifest_sha256=manifest, repository=REPO,
                  workflow='pages.yml', ref='main')
-    actual = hashlib.sha256(json.dumps(scope, sort_keys=True, separators=(',', ':'),
-                                      ensure_ascii=False).encode('utf-8')).hexdigest()
+    actual = signal_id(scope)
     if actual != signal:
         raise ValueError('catalogue_signal_hash')
     return scope
 
 
-def expected_signal():
+def scheduled_signal_id(inputs, context, descriptor):
+    '''Bind the already verified delivery, without treating a schedule as a dispatch.'''
+    if (inputs or context.get('GITHUB_EVENT_NAME') != 'schedule'
+            or context.get('GITHUB_REPOSITORY') != REPO
+            or context.get('GITHUB_REF') != 'refs/heads/main'
+            or context.get('GITHUB_RUN_ATTEMPT') != '1'
+            or context.get('GITHUB_WORKFLOW_REF') != REPO + '/.github/workflows/pages.yml@refs/heads/main'):
+        raise ValueError('catalogue_signal_context')
+    scope = descriptor['scope']
+    revision = descriptor['revision']
+    if (scope.get('property_id') != 'sjekkpris-no' or scope.get('environment') != 'test'
+            or type(revision) is not int or not 0 < revision < 10**19
+            or not re.fullmatch(r'exp_[a-f0-9]{32}', descriptor['export_id'])
+            or not re.fullmatch(r'[a-f0-9]{64}', descriptor['manifest_sha256'])):
+        raise ValueError('catalogue_signal_descriptor')
+    return signal_id(dict(property_id=scope['property_id'], environment=scope['environment'],
+                          export_id=descriptor['export_id'], revision=revision,
+                          manifest_sha256=descriptor['manifest_sha256'], repository=REPO,
+                          workflow='pages.yml', ref='main'))
+
+
+def event_inputs():
     if os.environ.get('GITHUB_EVENT_NAME') != 'workflow_dispatch':
-        return None
+        return {}
     with Path(os.environ['GITHUB_EVENT_PATH']).open('rb') as stream:
         raw = stream.read(1024 * 1024 + 1)
     if len(raw) > 1024 * 1024:
         raise ValueError('catalogue_signal_event_budget')
     event = json.loads(raw)
-    return validate(event.get('inputs', {}), os.environ)
+    return event.get('inputs', {})
+
+
+def expected_signal():
+    return validate(event_inputs(), os.environ)
 
 
 def bind_scope(expected, scope):

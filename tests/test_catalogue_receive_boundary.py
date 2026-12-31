@@ -96,4 +96,27 @@ class ReceiveBoundaryTests(unittest.TestCase):
         text = Path('.github/workflows/pages.yml').read_text().split('  daily-catalogue:')[1].split('  source-feed-probe:')[0]
         self.assertLess(text.index('python -m tools.daily_pages receive'), text.index('run: python -m tools.daily_pages\n'))
         self.assertIn('if: always()', text)
-        self.assertNotIn('upload-artifact@', text)
+        # Only the verified, signal-bound outcome may leave the runner as a
+        # separate artifact. No private receipt, descriptor or directory upload.
+        self.assertEqual(text.count('upload-artifact@'), 1)
+        verify = text.split('      - name: Verify served catalogue version\n', 1)[1]
+        verify, upload = verify.split('      - name: Retain verified catalogue outcome\n', 1)
+        self.assertIn('PAGES_EXPECTED_ARTIFACT_ID: ${{ steps.pages_artifact.outputs.artifact_id }}', verify)
+        self.assertIn('run: python -m tools.daily_pages verify', verify)
+        upload, cleanup = upload.split('      - name: Remove private per-run catalogue inputs\n', 1)
+        self.assertEqual(upload, '''        if: >-
+          success() && github.run_attempt == 1 &&
+          (github.event_name == 'schedule' ||
+          (github.event_name == 'workflow_dispatch' && inputs.catalogue_signal_id != '')) &&
+          (steps.catalogue.outputs.ready == 'false' ||
+          (steps.catalogue.outputs.ready == 'true' && steps.verify_catalogue.outcome == 'success'))
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: catalogue-outcome-${{ steps.verify_catalogue.outputs.outcome_signal_id || steps.catalogue.outputs.outcome_signal_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/catalogue-outcome.json
+          if-no-files-found: error
+          retention-days: 30
+''')
+        self.assertIn('if: always()', cleanup)
+        self.assertIn('rm -f -- "$RUNNER_TEMP/catalogue-outcome.json"', cleanup)
+        self.assertIn('rm -rf -- "$RUNNER_TEMP/sjekkpris-daily"', cleanup)
