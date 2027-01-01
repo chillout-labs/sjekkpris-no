@@ -68,7 +68,9 @@ def main():
         result=original_home(products,**kwargs)
         start=result.index('<section class="sp-catalogue"')
         end=result.index('</section>',start)+len('</section>')
-        args={k:v for k,v in kwargs.items() if k!='category_links'}
+        # The fixture only needs card-rendering inputs; production sections
+        # (including brand discovery) are already present in result.
+        args={key:kwargs[key] for key in ('base','money','day','segment')}
         (out/'home-catalogue.html').write_text(page('Forside med katalogdata',result,base='/',noindex=True,home=True),encoding='utf-8')
         return result[:start]+homepage_sections(products,**args)+result[end:]
     home_release.render_listing=fixture_listing
