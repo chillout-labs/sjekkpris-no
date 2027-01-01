@@ -52,13 +52,22 @@ def category_href(node, base):
     return f'{base}kategori/{node["slug"]}/'
 
 
-def category_navigation(nodes, base):
+def category_navigation(nodes, base, *, active_href=None, current_page=False):
     if not nodes:
         return ''
+
+    def link(href, label, css=''):
+        current = ''
+        if href == active_href:
+            state = 'page' if current_page else 'location'
+            current = f' aria-current="{state}"'
+        return f'<a{css} href="{e(href, quote=True)}"{current}>{e(label)}</a>'
+
     roots = [n for n in nodes.values() if n['parent'] is None]
-    links = ''.join(f'<a href="{e(category_href(n, base), quote=True)}">{e(n["name"])}</a>' for n in sorted(roots,key=lambda n:n['name']))
+    overview = link(base + 'kategori/', 'Alle kategorier', ' class="sp-all-categories"')
+    links = ''.join(link(category_href(n, base), n['name']) for n in sorted(roots, key=lambda n: n['name']))
     return (f'<nav class="sp-category-nav" aria-label="Kategorier"><div class="sp-shell">'
-            f'<a class="sp-all-categories" href="{e(base)}kategori/">Alle kategorier</a>{links}</div></nav>')
+            f'{overview}{links}</div></nav>')
 
 
 def category_links(product, nodes, base):
@@ -67,6 +76,17 @@ def category_links(product, nodes, base):
     if not node:
         return []
     return [(nodes[key]['name'], category_href(nodes[key],base)) for key in node['ancestors']] + [(node['name'],category_href(node,base))]
+
+
+def discovery_categories(nodes):
+    """Public presentation labels and membership, never Core category IDs."""
+    choices, memberships = [], {}
+    for key, node in nodes.items():
+        label = ' › '.join([nodes[a]['name'] for a in node['ancestors']] + [node['name']])
+        choices.append((node['slug'], label, len(node['products'])))
+        for identity in node['products']:
+            memberships.setdefault(identity, []).append((node['slug'], node['name']))
+    return sorted(choices, key=lambda x: x[1].casefold()), memberships
 
 
 def render_category_index(nodes, base):

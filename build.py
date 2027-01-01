@@ -48,7 +48,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from category_catalog import category_index, category_navigation, category_links
-from catalogue_media import image_markup, category_markup
+from catalogue_media import PRODUCT_IMAGE_SIZES, image_markup, category_markup
 from product_ui import PRODUCT_STYLE, PRICE_MODE_SCRIPT, ui_icon
 from home_ui import SHELL_SCRIPT, render_header_search, HOME_SEARCH_SCRIPT, HOME_STYLE, render_home, render_not_found
 
@@ -214,18 +214,50 @@ def shipping_text(offer: dict) -> str:
     return "Frakt ukjent"
 
 
-def total_text(offer: dict) -> str:
-    total = offer.get("known_total_price")
+def display_total(offer: dict) -> dict | None:
     shipping = offer.get("shipping") or {}
-    if total is None or (shipping.get("terms") or {}).get("is_test_data"):
-        return "Totalpris ukjent"
-    return money(total) or "Totalpris ukjent"
+    if (shipping.get("terms") or {}).get("is_test_data"):
+        return None
+    return offer.get("known_total_price")
+
+
+def total_text(offer: dict) -> str:
+    return money(display_total(offer)) or "Totalpris ukjent"
+
+
+def offer_observation(offer: dict, field: str) -> str | None:
+    """A price confirmation and a stock observation are independent facts."""
+    value = offer.get(field)
+    if not isinstance(value, str):
+        return None
+    try:
+        return day(value)
+    except (ValueError, OverflowError):
+        return None
+
+
+def availability_text(offer: dict) -> tuple[str, str | None]:
+    status = (offer.get("availability") or {}).get("status")
+    if any(offer.get(flag) for flag in ("stale", "withdrawn", "deselected")):
+        return "Lagerstatus ukjent", None
+    label = AVAILABILITY.get(status, "Lagerstatus ukjent")
+    if label == "Lagerstatus ukjent":
+        return label, None
+    observed = offer_observation(offer, "availability_observed_at")
+    return label, f"Lagerstatus oppgitt {observed}" if observed else "Lagerdato ukjent"
+
+
+def price_confirmation(offer: dict) -> str | None:
+    if offer.get("item_price") is None or any(offer.get(flag) for flag in ("stale", "withdrawn", "deselected")):
+        return None
+    confirmed = offer_observation(offer, "last_confirmed_at")
+    return f"Pris bekreftet {confirmed}" if confirmed else None
 
 
 def notes(offer: dict) -> list[str]:
     found = []
     if offer.get("stale"):
-        when = day(offer.get("last_confirmed_at"))
+        when = offer_observation(offer, "last_confirmed_at")
         found.append(f"Ikke bekreftet nylig{f' (sist {when})' if when else ''}")
     if offer.get("withdrawn"):
         found.append("Ikke lenger i annonsørens feed")
@@ -327,13 +359,15 @@ def price_mode_hero(offers: list[dict], body: dict, *, include_shipping: bool) -
         return '<aside class="sp-price"><h2>Ingen tilbud akkurat nå</h2><p>Vi viser priser her når tilbud er tilgjengelige.</p></aside>'
     if include_shipping:
         winner = find_lowest_total_price_offer(offers, body.get('lowest_known_total_price'))
-        if winner:
-            return render_price_hero(winner, 'total')
-        return ('<aside class="sp-price"><h2>Ingen kjent totalpris</h2>'
-                '<p>Ingen tilbud har en bekreftet totalpris som kan fremheves. '
-                'Slå av «Inkluder frakt» for å se laveste varepris.</p></aside>')
-    winner, kind = find_hero_offer(offers, None, body.get('lowest_item_price'))
-    return render_price_hero(winner or {}, kind)
+        kind = 'total'
+        label = 'totalpris'
+    else:
+        winner, kind = find_hero_offer(offers, None, body.get('lowest_item_price'))
+        label = 'varepris'
+    if winner:
+        return render_price_hero(winner, kind, offers=offers)
+    return (f'<aside class="sp-price"><h2>Ingen bekreftet laveste {label}</h2>'
+            '<a class="sp-offer-link" href="#prices">Se tilbud</a></aside>')
 
 
 def price_display_order(offers: list[dict], *, include_shipping: bool) -> list[int]:
@@ -343,11 +377,8 @@ def price_display_order(offers: list[dict], *, include_shipping: bool) -> list[i
     Stable ties retain API order. Unknown/test-data totals come after known totals.
     Only ordinal positions reach the browser, not internal offer identifiers.
     """
-    field = 'known_total_price' if include_shipping else 'item_price'
     def amount(o):
-        if include_shipping and ((o.get('shipping') or {}).get('terms') or {}).get('is_test_data'):
-            return None
-        return o.get(field)
+        return display_total(o) if include_shipping else o.get('item_price')
     currencies = {a['currency'] for o in offers if (a := amount(o)) is not None}
     if len(currencies) > 1:
         raise BuildError('cannot sort comparable offers with different currencies')
@@ -359,13 +390,21 @@ def price_display_order(offers: list[dict], *, include_shipping: bool) -> list[i
 
 def render_product_image(identity: dict) -> str:
     image = image_markup(identity.get("image"), identity.get("local_name") or "Produktbilde",
-                         sizes="(max-width: 999px) 90vw, 360px", eager=True)
+                         sizes=PRODUCT_IMAGE_SIZES, eager=True)
     if image:
         return f'<div class="sp-image">{image}</div>'
     return '<div class="sp-image sp-image-empty">' + ui_icon('image') + '<span>Bilde mangler</span></div>'
 
 
-def render_price_hero(offer: dict, price_type: str) -> str:
+def merchant_name(offer: dict) -> str:
+    name = offer.get("advertiser") or "Ukjent butikk"
+    # Balance an unbroken name without splitting ordinary multi-word names.
+    if len(name) > 24 and len(name.split()) == 1:
+        return f'<span class="sp-long-merchant">{e(name)}</span>'
+    return e(name)
+
+
+def render_price_hero(offer: dict, price_type: str, *, offers: list[dict] | None = None) -> str:
     if price_type == "none":
         return '<aside class="sp-price"><h2>Ingen sammenlignbar pris</h2><p>Ingen pris kan fremheves akkurat nå. Se eventuelle tilbud nedenfor.</p></aside>'
     shipping = offer.get("shipping") or {}
@@ -378,17 +417,23 @@ def render_price_hero(offer: dict, price_type: str) -> str:
     breakdown = f'Varepris {item} + frakt {freight}' if item and freight else f'Varepris {item or "ukjent"} · {shipping_text(offer)}'
     if price_type == "item":
         breakdown = f'Pris uten frakt · {shipping_text(offer)}'
-    availability = AVAILABILITY.get((offer.get("availability") or {}).get("status"), "Lagerstatus ukjent")
-    confirmed = day(offer.get("last_confirmed_at"))
-    facts = ''.join(f'<div>{ui_icon(icon)}<span>{e(text)}</span></div>' for icon, text in [
-        ('truck', shipping_text(offer)), ('box', availability), ('clock', 'Levering ikke oppgitt')])
-    return (f'<aside class="sp-price"><p class="sp-price-label">{e(label)}</p>'
-            f'<p class="sp-amount">{e(amount or "Ingen pris")}</p>'
-            f'<p class="sp-breakdown">{e(breakdown)}</p>'
-            f'<p class="sp-merchant">hos {e(offer.get("advertiser") or "Ukjent butikk")}</p>'
-            f'<div class="sp-hero-cta">{shop_cell(offer, excluded=False)}</div>'
-            f'<div class="sp-facts">{facts}</div>'
-            + (f'<p class="sp-confirmed">Pris bekreftet {e(confirmed)}</p>' if confirmed else '')
+    elif shipping.get("state") == "confirmed_free":
+        breakdown += " · Fri frakt"
+    availability, observed = availability_text(offer)
+    stock_note = f'<small>{e(observed)}</small>' if observed else ''
+    facts = f'<div>{ui_icon("box")}<span>{e(availability)}{stock_note}</span></div>'
+    confirmed = price_confirmation(offer)
+    if confirmed:
+        facts += f'<div>{ui_icon("clock")}<span>{e(confirmed)}</span></div>'
+    prefix = f'hero-{price_type}'
+    description = f'{prefix}-label {prefix}-amount {prefix}-breakdown {prefix}-facts'
+    action = shop_cell(offer, excluded=False, description=description, alternatives=offers)
+    return (f'<aside class="sp-price"><p class="sp-price-label" id="{prefix}-label">{e(label)}</p>'
+            f'<p class="sp-amount" id="{prefix}-amount">{e(amount or "Ingen pris")}</p>'
+            f'<p class="sp-breakdown" id="{prefix}-breakdown">{e(breakdown)}</p>'
+            f'<p class="sp-merchant">hos {merchant_name(offer)}</p>'
+            f'<div class="sp-facts" id="{prefix}-facts">{facts}</div>'
+            f'<div class="sp-hero-cta">{action}</div>'
             + '</aside>')
 
 
@@ -397,30 +442,51 @@ def offer_row(offer: dict, *, lowest: str | None, excluded: bool,
               switchable: bool = False) -> str:
     price = money(offer.get("item_price")) or "Ingen pris"
     total = total_text(offer)
-    availability = AVAILABILITY.get((offer.get("availability") or {}).get("status"), "Lagerstatus ukjent")
+    availability, observed = availability_text(offer)
+    stock_note = f'<span class="sp-note">{e(observed)}</span>' if observed else ''
     marks = notes(offer)
+    confirmed = price_confirmation(offer)
+    if confirmed:
+        marks.append(confirmed)
     if excluded:
         marks.insert(0, EXCLUSION.get(offer.get("comparison_status"), "Ikke sammenlignbar"))
     badge = '<span class="sp-price-note" data-price-mode="item">Laveste pris · varepris</span>' if not excluded and lowest and offer.get("offer_id") == lowest else ''
     total_badge = '<span class="sp-price-note" data-price-mode="total" hidden>Laveste kjente totalpris</span>' if not excluded and lowest_total and offer.get("offer_id") == lowest_total else ''
     marks_html = ''.join(f'<span class="sp-note">{e(m)}</span>' for m in marks)
-    primary = (f'<span data-price-mode="item"><span class="sp-mobile-label">Varepris </span><strong>{e(price)}</strong>{badge}</span>'
-               f'<span data-price-mode="total" hidden><span class="sp-mobile-label">Totalpris </span><strong>{e(total)}</strong>{total_badge}</span>') if switchable else f'<strong>{e(price)}</strong>{badge}'
+    item_label = '<span class="sp-mobile-label" aria-hidden="true">Varepris </span>' if offer.get("item_price") is not None else ''
+    total_label = '<span class="sp-mobile-label" aria-hidden="true">Totalpris </span>' if display_total(offer) is not None else ''
+    total_class = '' if total_label else ' class="sp-unknown-total"'
+    fallback_total = (f'<noscript><span class="sp-note">Totalpris {e(total)}</span></noscript>'
+                      if total_label else '')
+    primary = (f'<span data-price-mode="item">{item_label}<strong>{e(price)}</strong>{badge}{fallback_total}</span>'
+               f'<span data-price-mode="total"{total_class} hidden>{total_label}<strong>{e(total)}</strong>{total_badge}</span>') if switchable else f'{item_label}<strong>{e(price)}</strong>{badge}'
     sort_attrs = f' data-item-order="{item_order}" data-total-order="{total_order}"' if switchable else ''
-    return ('<tr><td>' + f'<strong>{e(offer.get("advertiser") or "Ukjent butikk")}</strong>{marks_html}'
-            + '</td>'
-            + f'<td class="sp-item"><span class="sp-mobile-label">Varepris </span>{e(price)}</td>'
-            + f'<td class="sp-shipping">{e(shipping_text(offer))}</td>'
-            + f'<td class="sp-total"{sort_attrs}>{primary}' + ('' if switchable else f'<span class="sp-note">{e(total)}</span>') + '</td>'
-            + f'<td class="sp-stock">{e(availability)}</td>'
-            + f'<td class="sp-action">{shop_cell(offer, excluded=excluded)}</td></tr>')
+    prefix = f'offer-{item_order}'
+    description = f'{prefix}-price {prefix}-shipping {prefix}-stock' if switchable else ''
+    price_id = f' id="{prefix}-price"' if switchable else ''
+    shipping_id = f' id="{prefix}-shipping"' if switchable else ''
+    stock_id = f' id="{prefix}-stock"' if switchable else ''
+    return ('<tr><th scope="row">' + f'<strong>{merchant_name(offer)}</strong>{marks_html}'
+            + '</th>'
+            + f'<td class="sp-item">{item_label}<strong>{e(price)}</strong></td>'
+            + f'<td class="sp-shipping"{shipping_id}>{e(shipping_text(offer))}</td>'
+            + f'<td class="sp-total"{price_id}{sort_attrs}>{primary}' + ('' if switchable else f'<span class="sp-note">{e(total)}</span>') + '</td>'
+            + f'<td class="sp-stock"{stock_id}>{e(availability)}{stock_note}</td>'
+            + f'<td class="sp-action">{shop_cell(offer, excluded=excluded, description=description)}</td></tr>')
 
 
-def shop_cell(offer: dict, *, excluded: bool) -> str:
+def shop_cell(offer: dict, *, excluded: bool, description: str = '',
+              alternatives: list[dict] | None = None) -> str:
     href = shop_href(offer, excluded=excluded)
     if href is None:
-        return '<span class="sp-no-link">Ingen lenke</span>'
-    return (f'<a class="sp-cta" href="{e(href)}" rel="sponsored nofollow" '
+        if alternatives is None:
+            return '<span class="sp-no-link">Ingen lenke</span>'
+        message = '<span class="sp-no-link">Ingen butikklenke for dette tilbudet.</span>'
+        if any(shop_href(other, excluded=False) for other in alternatives):
+            return message + '<a class="sp-offer-link" href="#prices">Se andre tilbud</a>'
+        return message
+    described_by = f'aria-describedby="{e(description)}" ' if description else ''
+    return (f'<a class="sp-cta" href="{e(href)}" rel="sponsored nofollow" {described_by}'
             f'aria-label="Gå til butikken: {e(offer.get("advertiser") or "Ukjent butikk")}">'
             f'Gå til butikken{ui_icon("external")}</a>')
 
@@ -504,10 +570,30 @@ def search_results_body(*, base: str) -> str:
     )
 
 
+def price_sort_status(offer_count: int, known_totals: int) -> str:
+    """Explain the displayed prices using only the comparable offer rows."""
+    if not offer_count:
+        return ''
+    item = 'Sortert etter varepris · uten frakt.'
+    total = 'Sortert etter kjent totalpris.'
+    if not known_totals:
+        item += ' Totalpris er ukjent for alle tilbud.'
+    elif known_totals < offer_count:
+        coverage = f'{known_totals} av {offer_count} tilbud har kjent totalpris.'
+        item += ' ' + coverage
+        total = coverage + ' Tilbud med ukjent totalpris vises sist.'
+    return (f'<p class="sp-subtitle" id="price-sort-status" role="status" aria-live="polite" '
+            f'data-total-status="{e(total)}">{e(item)}</p>')
+
+
 def product_body(product: dict, body: dict, *, base: str, breadcrumbs=(), presentation=None) -> str:
     from rich_ui import product_parts, RICH_SCRIPT
     parts=product_parts(presentation or {})
-    breadcrumb_html = "".join(f'<a class="{"sp-current-category" if i == len(breadcrumbs)-1 else ""}" href="{e(url)}">{e(label)}</a><span aria-hidden="true">›</span>' for i, (label, url) in enumerate(breadcrumbs))
+    separator = '<span aria-hidden="true">›</span>'
+    breadcrumb_html = ''.join(
+        f'<a class="{"sp-current-category" if i == len(breadcrumbs)-1 else ""}" href="{e(url)}">'
+        f'{separator}{e(label)}</a>' for i, (label, url) in enumerate(breadcrumbs)
+    )
     identity = body.get("identity") or {}
     name = identity.get("local_name") or product.get("local_name") or "Produkt"
     offers, excluded = body.get("offers") or [], body.get("excluded") or []
@@ -521,39 +607,44 @@ def product_body(product: dict, body: dict, *, base: str, breadcrumbs=(), presen
     metadata = [("Merke", identity.get("local_brand")), ("Kategori", category or identity.get("local_category")), ("Pakning", identity.get("local_pack_size"))]
     metadata = [(label, value) for label, value in metadata if value]
     meta = ''.join(f'<div data-product-meta="{"category" if label == "Kategori" else "other"}"><dt>{e(label)}</dt><dd>{e(value)}</dd></div>' for label, value in metadata)
-    price_html = (f'<div data-price-mode="item">{price_mode_hero(offers, body, include_shipping=False)}</div>'
-                  f'<div data-price-mode="total" hidden>{price_mode_hero(offers, body, include_shipping=True)}</div>')
-    unknown = any(total_text(o) == "Totalpris ukjent" for o in offers)
-    if unknown:
-        price_html += '<p class="sp-price-caveat" data-price-mode="total" hidden>Totalpris er ukjent for ett eller flere tilbud. Ukjent frakt er ikke regnet som gratis.</p>'
+    known_totals = sum(display_total(o) is not None for o in offers)
+    price_html = f'<div data-price-mode="item">{price_mode_hero(offers, body, include_shipping=False)}</div>'
+    if known_totals:
+        price_html += f'<div data-price-mode="total" hidden>{price_mode_hero(offers, body, include_shipping=True)}</div>'
     head = '<tr><th scope="col">Butikk</th><th scope="col">Varepris</th><th scope="col">Frakt</th><th scope="col"><span data-price-mode="item">Varepris</span><span data-price-mode="total" hidden>Totalpris</span></th><th scope="col">Lager</th><th scope="col"><span class="sp-sr">Butikklenke</span></th></tr>'
     item_order = price_display_order(offers, include_shipping=False)
     total_order = {i: rank for rank, i in enumerate(price_display_order(offers, include_shipping=True))}
     rows = ''.join(offer_row(offers[i], lowest=lowest, lowest_total=lowest_total,
                             excluded=False, item_order=rank, total_order=total_order[i],
                             switchable=True) for rank, i in enumerate(item_order))
-    table = f'<table class="sp-offers sp-switchable-offers"><caption class="sp-sr">Sammenlign butikkenes priser og frakt</caption><thead>{head}</thead><tbody id="price-rows">{rows}</tbody></table>' if offers else '<p class="sp-empty">Ingen tilbud akkurat nå.</p>'
+    table = f'<table class="sp-offers sp-switchable-offers" role="table"><caption class="sp-sr">Sammenlign butikkenes priser og frakt</caption><thead>{head}</thead><tbody id="price-rows">{rows}</tbody></table>' if offers else '<p class="sp-empty">Ingen tilbud akkurat nå.</p>'
     if len(offers)>6:
-        table += '<button class="sp-offer-more" id="offer-more" type="button" aria-controls="price-rows" aria-expanded="false" hidden>Vis alle tilbud</button>'
+        table += ('<p id="offer-count-status" class="sp-subtitle" role="status" aria-live="polite" '
+                  'aria-atomic="true"></p>'
+                  '<button class="sp-offer-more" id="offer-more" type="button" aria-controls="price-rows" '
+                  'aria-expanded="false" hidden>Vis alle tilbud</button>')
     if excluded:
         other_rows = ''.join(offer_row(o, lowest=None, excluded=True) for o in excluded)
         excluded_head = head.replace('<span data-price-mode="item">Varepris</span><span data-price-mode="total" hidden>Totalpris</span>', 'Varepris')
-        table += f'<h3 class="sp-excluded-title">Ikke sammenlignbare tilbud</h3><table class="sp-offers sp-excluded-offers"><thead>{excluded_head}</thead><tbody>{other_rows}</tbody></table>'
+        table += f'<h3 class="sp-excluded-title" id="excluded-offers-title">Ikke sammenlignbare tilbud</h3><table class="sp-offers sp-excluded-offers" role="table" aria-labelledby="excluded-offers-title"><thead>{excluded_head}</thead><tbody>{other_rows}</tbody></table>'
     specs = f'<dl class="sp-specs">{meta}</dl>' if meta else '<p class="sp-empty">Ingen produktspesifikasjoner tilgjengelig.</p>'
     switch = ('<label class="sp-shipping-switch" id="shipping-switch-control" hidden>'
               '<input id="include-shipping" type="checkbox" role="switch" aria-controls="price-winner price-rows" aria-describedby="price-sort-status">'
-              '<span class="sp-switch-track" aria-hidden="true"></span><span>Inkluder frakt</span></label>') if offers else ''
+              '<span class="sp-switch-track" aria-hidden="true"></span><span>Inkluder frakt</span></label>') if known_totals else ''
+    sort_status = price_sort_status(len(offers), known_totals)
+    no_script = ('<noscript><p class="sp-subtitle">Kjent totalpris står under vareprisen.</p></noscript>'
+                 if known_totals else '')
     return f"""<div class="sp-product" data-price-basis="item">
-<nav class="sp-breadcrumb" aria-label="Brødsmulesti"><a href="{e(base)}">Hjem</a><span aria-hidden="true">›</span>{breadcrumb_html}<span>{e(name)}</span></nav>
+<nav class="sp-breadcrumb" aria-label="Brødsmulesti"><a href="{e(base)}">Hjem</a>{breadcrumb_html}<span aria-current="page">{separator}{e(name)}</span></nav>
 <section class="sp-hero" aria-labelledby="product-title">
 <div class="sp-product-heading"><div class="sp-identity"><h1 id="product-title">{e(name)}</h1><dl class="sp-meta">{meta}</dl></div>
 <div class="sp-product-options">{parts["summary"]}{parts["variants"]}{parts["attributes"]}</div></div>
 <div class="sp-gallery">{parts["gallery"] or render_product_image(identity)}</div>
 <div class="sp-winner" id="price-winner">{price_html}</div></section>
 <nav class="sp-tabs" aria-label="Produktseksjoner"><a href="#prices" aria-current="location">Priser ({len(offers)})</a><a href="#history">Prishistorikk</a><a href="#about">Om produktet</a><a href="#specifications">Spesifikasjoner</a>{'<a href="#alternatives">Lignende</a>' if (presentation or {}).get("alternatives") else ""}</nav>
-<div class="sp-comparison"><section class="sp-panel sp-offer-panel" id="prices"><div class="sp-price-toolbar"><h2>Butikker og priser</h2>{switch}</div><p class="sp-subtitle" id="price-sort-status" role="status" aria-live="polite">Sortert etter varepris · uten frakt.</p><noscript><p class="sp-subtitle">Visning med frakt krever JavaScript. Frakt vises separat ved hvert tilbud.</p></noscript>{table}<p class="sp-footnote">Kontroller endelig pris og levering hos butikken.</p></section>
-<section class="sp-panel" id="history"><h2>Prishistorikk</h2>{parts["history"] or ('<div class="sp-history-empty">'+ui_icon('chart')+'<h3>Ingen prishistorikk ennå</h3><p>Vi har ikke prisutvikling å vise for dette produktet.</p></div>')}</section></div>
-<div class="sp-details"><section class="sp-panel" id="about"><h2>Om produktet</h2>{parts["about"] or '<p class="sp-empty">Utfyllende produktinformasjon er ikke tilgjengelig.</p>'}</section><section class="sp-panel" id="specifications"><h2>Spesifikasjoner</h2>{(specs if meta else '') + parts["specs"] if parts["specs"] else specs}{category_markup(identity.get("categories"), full=True, show_primary=False)}</section>{parts["use_cases"]}</div>
+<div class="sp-comparison"><section class="sp-panel sp-offer-panel" id="prices" tabindex="-1" aria-labelledby="prices-heading"><div class="sp-price-toolbar"><h2 id="prices-heading">Butikker og priser</h2>{switch}</div>{sort_status}{no_script}{table}<p class="sp-footnote">Kontroller endelig pris og levering hos butikken.</p></section>
+<section class="sp-panel" id="history" tabindex="-1" aria-labelledby="history-heading"><h2 id="history-heading">Prishistorikk</h2>{parts["history"] or ('<div class="sp-history-empty">'+ui_icon('chart')+'<h3>Ingen prishistorikk ennå</h3><p>Vi har ikke prisutvikling å vise for dette produktet.</p></div>')}</section></div>
+<div class="sp-details"><section class="sp-panel" id="about" tabindex="-1" aria-labelledby="about-heading"><h2 id="about-heading">Om produktet</h2>{parts["about"] or '<p class="sp-empty">Utfyllende produktinformasjon er ikke tilgjengelig.</p>'}</section><section class="sp-panel" id="specifications" tabindex="-1" aria-labelledby="specifications-heading"><h2 id="specifications-heading">Spesifikasjoner</h2>{(specs if meta else '') + parts["specs"] if parts["specs"] else specs}{category_markup(identity.get("categories"), full=True, show_primary=False)}</section>{parts["use_cases"]}</div>
 {parts["extra"]}{parts["sources"]}
 <div class="sp-trust"><div>{ui_icon('shield')}<p><strong>Uavhengig sammenligning</strong><span>Du handler direkte hos butikken.</span></p></div><div>{ui_icon('truck')}<p><strong>Frakt når den er kjent</strong><span>Ukjent frakt vises tydelig.</span></p></div><div>{ui_icon('info')}<p><strong>Åpent om provisjon</strong><span>Vi kan få provisjon via butikklenker.</span></p></div></div>
 </div><script>{PRICE_MODE_SCRIPT}{RICH_SCRIPT}</script>"""
@@ -1678,7 +1769,38 @@ def normalise_base(value: str) -> str:
     return "/" if value == "//" else value
 
 
-def build(client: Chillout, out: Path, *, base: str, noindex: bool, presentations=None) -> int:
+def qualified_store_count(offers):
+    """Count distinct purchase-enabled Core merchants, or None for incomplete data."""
+    if not isinstance(offers, list):
+        return None
+    merchants = set()
+    for offer in offers:
+        item = (offer.get('ranking') or {}).get('item_price') or {}
+        if item.get('ranking_eligible') is not True:
+            continue
+        if (offer.get('link') or {}).get('clickout_available') is not True:
+            continue
+        merchant = offer.get('merchant')
+        identifier = merchant.get('id') if isinstance(merchant, dict) else None
+        if not isinstance(identifier, str) or not identifier.strip():
+            return None
+        merchants.add(identifier)
+    return len(merchants)
+
+
+def discovery_facts(comparison_body):
+    """Presentation aggregates only. Neither identity nor excluded rows leave this function."""
+    eligible = [offer for offer in comparison_body.get('offers', [])
+                if ((offer.get('ranking') or {}).get('item_price') or {}).get('ranking_eligible') is True
+                and offer.get('item_price') is not None
+                and not any(offer.get(flag) for flag in ('stale', 'withdrawn', 'deselected'))]
+    return {'_qualified_offer_count': len(eligible),
+            '_qualified_store_count': qualified_store_count(comparison_body.get('offers')),
+            '_in_stock': any((offer.get('availability') or {}).get('status') == 'in_stock'
+                             for offer in eligible)}
+
+
+def build(client: Chillout, out: Path, *, base: str, noindex: bool, presentations=None, brand_profiles=None) -> int:
     # Optional local enrichment only. Validate before replacing any output.
     # The ordinary daily caller supplies no presentations and keeps its path.
     prepared, comparisons = {}, {}
@@ -1695,6 +1817,11 @@ def build(client: Chillout, out: Path, *, base: str, noindex: bool, presentation
             body = comparison(client, *key)
             prepared[key] = prepare(document, body.get('identity') or {})
             comparisons[key] = body
+    if brand_profiles is not None:
+        from brand_profiles import prepare as prepare_brand_profiles
+        if products is None:
+            products = catalogue(client)
+        prepare_brand_profiles(brand_profiles, products, noindex=noindex)
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
@@ -1710,22 +1837,31 @@ def build(client: Chillout, out: Path, *, base: str, noindex: bool, presentation
         products = catalogue(client)
     categories = category_index(products)
     navigation = category_navigation(categories, base)
+    section_navigation = {}
 
     from home_release import write_home
-    write_home(products, out, base=base, noindex=noindex, day=day, segment=segment, categories=categories)
+    discovery_products = []
 
     for product in products:
         ns, slug = segment(product["namespace"]), segment(product["local_slug"])
         key = (product['namespace'], product['local_slug'])
         body = comparisons[key] if key in comparisons else comparison(client, ns, slug)
+        discovery_products.append({**product, **discovery_facts(body)})
         target = out / "p" / ns / slug
         target.mkdir(parents=True, exist_ok=True)
         title = f"{product.get('local_name') or slug} – SjekkPris.no"
         presentation_args = {'presentation': prepared[key]} if key in prepared else {}
+        breadcrumbs = category_links(product, categories, base)
+        active_href = breadcrumbs[0][1] if breadcrumbs else None
+        if active_href and active_href not in section_navigation:
+            section_navigation[active_href] = category_navigation(categories, base, active_href=active_href)
         (target / "index.html").write_text(
-            page(title, product_body(product, body, base=base, breadcrumbs=category_links(product,categories,base), **presentation_args), base=base, noindex=noindex, category_nav=navigation),
+            page(title, product_body(product, body, base=base, breadcrumbs=breadcrumbs, **presentation_args),
+                 base=base, noindex=noindex, category_nav=section_navigation.get(active_href, navigation)),
             encoding="utf-8",
         )
+    write_home(discovery_products, out, base=base, noindex=noindex, day=day, segment=segment,
+               categories=category_index(discovery_products), brand_profiles=brand_profiles)
     (out / "404.html").write_text(
         page("Fant ikke siden – SjekkPris.no", render_not_found(base), base=base,
              noindex=True),

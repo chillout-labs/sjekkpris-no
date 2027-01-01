@@ -54,6 +54,75 @@ class PriceModesTest(unittest.TestCase):
         self.assertIn('id="include-shipping" type="checkbox" role="switch"', html)
         self.assertNotIn(' checked', html)
 
+    def test_without_scripts_only_confirmed_totals_appear_below_item_prices(self):
+        body = scenario()
+        body['offers'][1]['shipping']['terms'] = {'is_test_data': True}
+        html = build.product_body({'local_name': 'Fixture'}, body, base='/')
+        self.assertIn('Kjent totalpris står under vareprisen.', html)
+        self.assertIn('<noscript><span class="sp-note">Totalpris 1\u00a0549 kr</span></noscript>', html)
+        self.assertEqual(html.count('<noscript><span class="sp-note">Totalpris '), 1)
+        self.assertNotIn('Totalpris 1\u00a0598 kr', html)
+        self.assertNotIn('Totalpris ukjent</span></noscript>', html)
+
+    def test_all_unknown_totals_keep_the_offer_list_without_a_shipping_switch(self):
+        rows = [offer(str(i), 'Butikk', 100 + i) for i in range(8)]
+        html = build.product_body({'local_name': 'Fixture'}, {'offers': rows}, base='/')
+        self.assertNotIn('id="include-shipping"', html)
+        self.assertIn('Totalpris er ukjent for alle tilbud.', html)
+        self.assertIn('id="offer-more"', html)
+        self.assertIn('id="offer-count-status" class="sp-subtitle" role="status"', html)
+        self.assertIn('aria-controls="price-rows" aria-expanded="false" hidden', html)
+        self.assertEqual(html.count('data-item-order='), 8)
+
+    def test_test_shipping_cannot_enable_total_mode(self):
+        body = scenario()
+        for row in body['offers']:
+            row['shipping']['terms'] = {'is_test_data': True}
+        html = build.product_body({'local_name': 'Fixture'}, body, base='/')
+        self.assertNotIn('id="include-shipping"', html)
+        self.assertNotIn('Laveste kjente totalpris', ' '.join(VisibleText(html).text))
+
+    def test_no_offers_has_no_sort_status(self):
+        html = build.product_body({'local_name': 'Fixture'}, {'offers': []}, base='/')
+        self.assertNotIn('id="price-sort-status"', html)
+        self.assertNotIn('id="include-shipping"', html)
+
+    def test_total_price_coverage_excludes_test_terms_and_noncomparable_rows(self):
+        body = scenario()
+        body['excluded'] = [offer('other', 'Excluded', 100)]
+        html = build.product_body({'local_name': 'Fixture'}, body, base='/')
+        self.assertIn('2 av 3 tilbud har kjent totalpris.', ' '.join(VisibleText(html).text))
+        self.assertIn('Tilbud med ukjent totalpris vises sist.', html)
+        body['offers'][1]['shipping']['terms'] = {'is_test_data': True}
+        html = build.product_body({'local_name': 'Fixture'}, body, base='/')
+        self.assertIn('1 av 3 tilbud har kjent totalpris.', ' '.join(VisibleText(html).text))
+
+    def test_all_known_totals_do_not_suggest_unknown_shipping(self):
+        body = scenario()
+        body['offers'] = body['offers'][:2]
+        body['lowest_item_price'] = 'a'
+        html = build.product_body({'local_name': 'Fixture'}, body, base='/')
+        self.assertIn('data-total-status="Sortert etter kjent totalpris."', html)
+        self.assertNotIn('ukjent totalpris vises sist', html)
+        self.assertNotIn('av 2 tilbud', html)
+
+    def test_offer_tables_have_distinct_names_and_merchant_row_headers(self):
+        body = scenario()
+        body['excluded'] = [offer('x', 'Excluded', 100, eligible=False)]
+        html = build.product_body({'local_name': 'Fixture'}, body, base='/')
+        self.assertIn('aria-labelledby="excluded-offers-title"', html)
+        self.assertIn('id="excluded-offers-title">Ikke sammenlignbare tilbud', html)
+        self.assertEqual(html.count('<th scope="row">'), 4)
+        self.assertIn('<th scope="row"><strong>Fixture B</strong>', html)
+        self.assertIn('<th scope="row"><strong>Excluded</strong>', html)
+
+    def test_unknown_total_does_not_duplicate_the_mobile_label(self):
+        row = build.offer_row(scenario()['offers'][2], lowest=None, excluded=False, switchable=True)
+        self.assertIn('class="sp-unknown-total" hidden><strong>Totalpris ukjent</strong>', row)
+        self.assertIn('<strong>1\u00a0400 kr</strong></td>', row)
+        self.assertNotIn('>Totalpris </span>', row)
+        self.assertIn('aria-hidden="true">Varepris </span>', row)
+
     def test_mode_changes_api_winner_and_uses_total_not_item_amount(self):
         body = scenario()
         total = build.price_mode_hero(body['offers'], body, include_shipping=True)
@@ -84,11 +153,28 @@ class PriceModesTest(unittest.TestCase):
         offers[0]['shipping']['terms'] = {'is_test_data': True}
         self.assertEqual(build.price_display_order(offers, include_shipping=True), [1, 0, 2])
 
+    def test_unlinked_winner_can_lead_to_other_offers_without_substitution(self):
+        body = scenario()
+        for total, winner in [(False, 'c'), (True, 'b')]:
+            row = next(o for o in body['offers'] if o['offer_id'] == winner)
+            row['link']['clickout_available'] = False
+            html = build.price_mode_hero(body['offers'], body, include_shipping=total)
+            self.assertIn('href="#prices">Se andre tilbud', html)
+            self.assertIn(row['advertiser'], html)
+            self.assertNotIn('/go/', html)
+            self.assertNotIn('Gå til butikken', html)
+        body['offers'][1]['ranking']['item_price']['ranking_eligible'] = False
+        html = build.price_mode_hero(body['offers'], body, include_shipping=False)
+        self.assertNotIn('href="#prices"', html)
+        self.assertIn('Ingen butikklenke', html)
+
     def test_total_mode_without_winner_does_not_silently_show_item_price(self):
         body = scenario()
         body['lowest_known_total_price'] = None
         html = build.price_mode_hero(body['offers'], body, include_shipping=True)
-        self.assertIn('Ingen kjent totalpris', html)
+        self.assertIn('Ingen bekreftet laveste totalpris', html)
+        self.assertIn('href="#prices">Se tilbud', html)
+        self.assertNotIn('Slå av', html)
         self.assertNotIn('sp-amount', html)
         self.assertNotIn('/go/', html)
 
@@ -96,8 +182,10 @@ class PriceModesTest(unittest.TestCase):
         body = scenario()
         body['lowest_item_price'] = None
         html = build.price_mode_hero(body['offers'], body, include_shipping=False)
-        self.assertIn('Ingen sammenlignbar pris', html)
+        self.assertIn('Ingen bekreftet laveste varepris', html)
+        self.assertIn('href="#prices">Se tilbud', html)
         self.assertNotIn('hos Fixture B', html)
+        self.assertNotIn('/go/', html)
 
     def test_display_sort_does_not_compare_different_currencies(self):
         offers = scenario()['offers']

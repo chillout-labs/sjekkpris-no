@@ -29,7 +29,7 @@ class HomeUITest(unittest.TestCase):
         self.assertEqual(forms[0]['action'], '/beta/search/')
         self.assertEqual(forms[0]['method'], 'get')
         self.assertEqual(forms[0]['data-index'], '/beta/search-index.json')
-        self.assertIn('Søket finner foreløpig produkter etter navn.', html)
+        self.assertIn('Søk etter produktnavn, modell eller merke.', html)
 
     def test_each_catalogue_product_has_exactly_one_card(self):
         html = self.render(INDEX['products'])
@@ -50,7 +50,7 @@ class HomeUITest(unittest.TestCase):
 
     def test_homepage_limits_cards_without_reordering_or_mutating_catalogue(self):
         products = []
-        for number in range(13):
+        for number in range(21):
             product = copy.deepcopy(INDEX['products'][0])
             product.update(local_slug=f'fixture-{number}', local_name=f'Fixture {number}')
             products.append(product)
@@ -58,10 +58,10 @@ class HomeUITest(unittest.TestCase):
         html = self.render(products)
         # Example suggestions are separate from cards and may reference later items.
         card_html = html.split('<section class="sp-catalogue"', 1)[1].split('</section>', 1)[0]
-        self.assertEqual(card_html.count('<article class="sp-product-card">'), 10)
-        self.assertNotIn('fixture-10/', card_html)
-        self.assertLess(card_html.index('fixture-0/'), card_html.index('fixture-9/'))
-        self.assertIn('>13 produkter</span>', card_html)
+        self.assertEqual(card_html.count('<article class="sp-product-card">'), 18)
+        self.assertNotIn('fixture-18/', card_html)
+        self.assertLess(card_html.index('fixture-0/'), card_html.index('fixture-17/'))
+        self.assertIn('>21 produkter</span>', card_html)
         self.assertEqual(products, before)
 
     def test_homepage_limit_does_not_truncate_search_index_or_listing(self):
