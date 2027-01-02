@@ -103,15 +103,14 @@ class OutcomeTests(unittest.TestCase):
         sha = hashlib.sha256(raw).hexdigest()
         artifact = dict(name='github-pages', expired=False, id=8001,
                         size_in_bytes=len(raw), digest='sha256:'+sha)
-        run = dict(status='completed', conclusion='success', head_sha='e'*40, head_branch='main')
         root = self.root/'download'
         root.mkdir()
         def write_package(*args, stdout, **kwargs):
             stdout.write(raw)
             return download.return_value
 
-        with (patch.object(daily_pages, 'deployment_binding', return_value=(7001, 10001, 'e'*40)),
-              patch.object(daily_pages, 'api', side_effect=[run, {'artifacts': [artifact]}]),
+        with (patch.object(daily_pages, 'deployment_history', return_value=iter([(7001, 10001, 'e'*40, 'github-pages-routine', 9)])),
+              patch.object(daily_pages, '_deployment_evidence', return_value=(artifact, None)),
               patch.object(daily_pages, 'baseline'), patch.object(daily_pages, 'read_served_receipt', return_value=receipt),
               patch.object(daily_pages.subprocess, 'run') as download):
             download.side_effect = write_package
@@ -262,3 +261,164 @@ class OutcomeTests(unittest.TestCase):
             serialize_outcome(**dict(self.samples[0], outcome='verified_noop'))
         with self.assertRaises(ValueError):
             serialize_outcome(**dict(self.samples[1], outcome='published'))
+
+
+class PublicationChain(unittest.TestCase):
+    def setUp(self):
+        self.root = TemporaryDirectory()
+        self.addCleanup(self.root.cleanup)
+        self.path = Path(self.root.name)
+        with TemporaryDirectory() as directory:
+            self.publication = next(examples(Path(directory)))
+        self.receipt = self.publication['baseline']['served_receipt']
+        content = json.dumps(self.receipt).encode()
+        tar = io.BytesIO()
+        with tarfile.open(fileobj=tar, mode='w') as bundle:
+            for key, data in [('index.html', b'fixture'), ('catalogue-version.json', content)]:
+                member = tarfile.TarInfo(key)
+                member.size = len(data)
+                bundle.addfile(member, io.BytesIO(data))
+        (self.path/'index.html').write_bytes(b'fixture')
+        (self.path/'catalogue-version.json').write_bytes(content)
+        self.tree = inventory(self.path)
+        self.site = tar.getvalue()
+        self.raw = {}
+        self.data = {}
+
+    def artifact(self, run, aid, name, filename, data):
+        buf = io.BytesIO()
+        with ZipFile(buf, 'w') as archive:
+            archive.writestr(filename, data)
+        raw = self.raw[aid] = buf.getvalue()
+        return dict(name=name, id=aid, expired=False, size_in_bytes=len(raw),
+                    digest='sha256:'+hashlib.sha256(raw).hexdigest(),
+                    workflow_run=dict(id=run, head_sha='e'*40))
+
+    def chain(self, length, **changes):
+        prefix = f'repos/{REPO}/'
+        rows = []
+        for i in range(1, length+1):
+            dep, run, job = 100+i, 200+i, 300+i
+            rows.append(dict(id=dep, sha='e'*40, environment='github-pages-routine'))
+            self.data[prefix+f'deployments/{dep}/statuses?per_page=1'] = [
+                dict(state='success' if i == length else 'inactive',
+                     log_url=f'https://github.com/{REPO}/actions/runs/{run}/job/{job}')]
+            base = prefix+f'actions/runs/{run}'
+            self.data[base] = dict(id=run, head_sha='e'*40, head_branch='main', status='completed',
+                conclusion='success', run_attempt=1, event='schedule', path='.github/workflows/pages.yml',
+                repository=dict(full_name=REPO), head_repository=dict(full_name=REPO))
+            result = 'success' if i == 1 else 'skipped'
+            steps = [dict(name=name, conclusion=conclusion, status='completed') for name, conclusion in [
+                ('Run actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9','success'),
+                ('Publish fixed-scope catalogue through ordinary Pages',result),
+                ('Verify served catalogue version',result), ('Retain verified catalogue outcome','success')]]
+            self.data[base+'/jobs?filter=all&per_page=100'] = dict(total_count=2, jobs=[
+                dict(id=job, run_id=run, run_attempt=1, name='daily-catalogue',
+                     status='completed', conclusion='success', steps=steps),
+                dict(id=job+100, run_id=run, run_attempt=1, name='publish-approved',
+                     status='completed', conclusion='skipped', steps=[])])
+            pages = self.artifact(run, 400+i, 'github-pages', 'artifact.tar', self.site)
+            artifacts = [pages]
+            if i == 1:
+                self.origin = pages
+            else:
+                doc = json.loads((FIXTURES/'catalogue-outcome-verified_noop.json').read_bytes())
+                doc.update(run_id=run, baseline_deployment_id=101, baseline_run_id=201,
+                           baseline_artifact_id=401, baseline_artifact_sha256=self.origin['digest'][7:],
+                           baseline_tree_sha256=self.tree, payload_sha256=self.receipt['payload_sha256'],
+                           served_catalogue_version_sha256=self.receipt['catalogue_version_sha256'],
+                           served_receipt_sha256=digest(self.receipt), baseline_receipt_sha256=digest(self.receipt))
+                if i == length:
+                    doc.update(changes)
+                wire = json.dumps(doc, sort_keys=True, separators=(',', ':')).encode()
+                artifacts.append(self.artifact(run, 500+i, f"catalogue-outcome-{doc['signal_id']}-1",
+                                               'catalogue-outcome.json', wire))
+            self.data[base+'/artifacts?per_page=100'] = dict(total_count=len(artifacts), artifacts=artifacts)
+        self.data[prefix+'deployments?environment=github-pages-routine&per_page=30'] = rows
+        self.data[prefix+'deployments?environment=github-pages&per_page=30'] = []
+
+    def read(self):
+        from types import SimpleNamespace
+        def get(cmd, **kw):
+            raw = self.raw[int(cmd[-1].split('/')[-2])]
+            if 'stdout' in kw:
+                kw['stdout'].write(raw)
+            return SimpleNamespace(returncode=0, stdout=raw)
+        with (patch('tools.owner_release.api', side_effect=self.data.__getitem__),
+              patch.object(daily_pages, 'api', side_effect=self.data.__getitem__),
+              patch.object(daily_pages.subprocess, 'run', side_effect=get),
+              patch.object(daily_pages, 'read_served_receipt', return_value=self.receipt)):
+            root = self.path/'test'
+            root.mkdir()
+            return daily_pages.download_baseline(root)
+
+    def test_published(self):
+        self.chain(1)
+        self.assertEqual(self.read()['artifact_id'], 401)
+
+    def test_noop_then_publish(self):
+        self.chain(2)
+        binding = self.read()
+        self.assertEqual((binding['deployment_id'], binding['run_id'], binding['artifact_id']), (101,201,401))
+        self.assertEqual(binding['latest_deployment_id'], 102)
+        self.assertEqual(binding['artifact_sha256'], self.origin['digest'][7:])
+        self.publication['baseline'] = binding
+        doc = json.loads(serialize_outcome(**self.publication))
+        self.assertEqual(doc['outcome'], 'published')
+        self.assertEqual((doc['baseline_deployment_id'], doc['baseline_run_id'],
+                          doc['baseline_artifact_id']), (101,201,401))
+        self.assertEqual(doc['baseline_artifact_sha256'], self.origin['digest'][7:])
+        self.assertEqual(doc['baseline_receipt_sha256'], digest(self.receipt))
+
+    def test_multiple_noops(self):
+        self.chain(3)
+        self.assertEqual(self.read()['artifact_id'], 401)
+
+    def test_missing_proof(self):
+        self.chain(2)
+        row = self.data[f'repos/{REPO}/actions/runs/202/artifacts?per_page=100']
+        row['artifacts'].pop()
+        row['total_count'] = 1
+        with self.assertRaisesRegex(ValueError, 'baseline_outcome_missing'):
+            self.read()
+
+    def test_contradictory_binding(self):
+        self.chain(3, baseline_artifact_id=402)
+        with self.assertRaisesRegex(ValueError, 'baseline_origin_mismatch'):
+            self.read()
+
+    def test_tree_mismatch(self):
+        self.chain(2, baseline_tree_sha256='f'*64)
+        with self.assertRaisesRegex(ValueError, 'baseline_outcome_mismatch'):
+            self.read()
+
+    def test_bad_digest(self):
+        self.chain(2)
+        self.raw[502] += b'x'
+        with self.assertRaisesRegex(ValueError, 'baseline_outcome_digest'):
+            self.read()
+
+    def test_unexpected_pages_id(self):
+        self.chain(2, pages_artifact_id=402)
+        with self.assertRaisesRegex(ValueError, 'baseline_outcome_invalid'):
+            self.read()
+
+    def test_changed_latest_guard(self):
+        self.chain(2)
+        with patch.object(daily_pages, 'baseline', side_effect=ValueError('public_baseline_changed')) as verify:
+            with self.assertRaisesRegex(ValueError, 'public_baseline_changed'):
+                self.read()
+        verify.assert_called_once_with(REPO, 102)
+
+    def test_inconsistent_steps(self):
+        self.chain(2)
+        job = self.data[f'repos/{REPO}/actions/runs/202/jobs?filter=all&per_page=100']['jobs'][0]
+        job['steps'][2]['conclusion'] = 'success'
+        with self.assertRaisesRegex(ValueError, 'baseline_job_unverified'):
+            self.read()
+
+    def test_incomplete_history(self):
+        self.chain(2)
+        self.data[f'repos/{REPO}/deployments?environment=github-pages-routine&per_page=30'].pop(0)
+        with self.assertRaisesRegex(ValueError, 'baseline_origin_missing'):
+            self.read()

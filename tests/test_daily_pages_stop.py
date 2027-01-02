@@ -42,11 +42,10 @@ class BaselineStopTests(unittest.TestCase):
                     kwargs['stdout'].write(raw)
                     return types.SimpleNamespace(returncode=0)
                 output = io.StringIO()
-                with (patch.object(daily_pages, 'deployment_binding', return_value=(2, 3, 'a'*40)),
-                      patch.object(daily_pages, 'api', side_effect=[
-                          dict(status='completed', conclusion='success', head_sha='a'*40, head_branch='main'),
-                          {'artifacts': [dict(id=4, name='github-pages', expired=False,
-                                             size_in_bytes=len(raw), digest='sha256:'+hashlib.sha256(raw).hexdigest())]}]),
+                with (patch.object(daily_pages, 'deployment_history', return_value=iter([(2, 3, 'a'*40, 'github-pages-routine', 9)])),
+                      patch.object(daily_pages, '_deployment_evidence', return_value=(
+                          dict(id=4, name='github-pages', expired=False,
+                               size_in_bytes=len(raw), digest='sha256:'+hashlib.sha256(raw).hexdigest()), None)),
                       patch.object(daily_pages.subprocess, 'run', side_effect=download),
                       patch.object(daily_pages, 'read_served_receipt',
                                    return_value={} if failure == 'receipt' else receipt),
