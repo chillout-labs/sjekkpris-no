@@ -40,6 +40,21 @@ class MediaTest(unittest.TestCase):
         self.assertIn('Kjøkken › Løkhakkere', detail)
         self.assertIn('Ingen tilbud akkurat nå.', detail)
 
+    def test_gallery_uses_small_thumbnails_and_defers_inactive_images(self):
+        from rich_ui import gallery
+        media = {'url': IMAGE, 'variants': [{'width': 108, 'url': IMAGE+'?w=108'}]}
+        html = gallery([({'url': 'https://foreign.example/photo.png'}, 'Invalid'),
+                        (media, 'Front'), (media, 'Bakside')])
+        self.assertEqual(html.count('loading="eager"'), 1)
+        self.assertEqual(html.count('loading="lazy"'), 3)
+        self.assertEqual(html.count('sizes="64px"'), 2)
+        self.assertEqual(html.count('alt=""'), 2)
+        self.assertNotIn('foreign.example', html)
+        self.assertIn('aria-label="Vis bilde 1: Front"', html)
+        self.assertIn('Bilde 1 av 2', html)
+        self.assertNotIn('data-gallery-index', gallery([(media, 'Front')]))
+        self.assertEqual(gallery([({'url': 'https://foreign.example/test.jpg'}, 'Invalid')]), '')
+
     def test_invalid_image_urls_and_widths_never_become_image_attributes(self):
         for url in ['javascript:alert(1)', 'http://chillout.example.invalid/images/' + 'x'*43,
                     ORIGIN + '/api/v1/catalogue', IMAGE + '?secret=value',
@@ -79,6 +94,16 @@ class MediaTest(unittest.TestCase):
         self.assertEqual(category_markup({"primary": {**CATEGORY, "active": False}}), '')
         html = category_markup({"primary": CATEGORY, "additional": [{"name": '<Other>'}]}, full=True)
         self.assertIn('&lt;Other&gt;', html)
+
+    def test_product_categories_show_distinct_active_memberships(self):
+        extra = {'id': 'another', 'display_name': 'Tilbehør & utstyr'}
+        html = category_markup({'primary': CATEGORY, 'additional': [
+            CATEGORY, extra, extra, {'id': 'hidden', 'name': 'Skjult', 'active': False}
+        ]}, full=True, show_primary=False)
+        self.assertEqual(html.count('<li>'), 1)
+        self.assertIn('<li>Tilbehør &amp; utstyr</li>', html)
+        self.assertNotIn('Skjult', html)
+        self.assertNotIn('another', html)
 
 
 if __name__ == '__main__':

@@ -49,6 +49,9 @@ class BrandAssetsTest(unittest.TestCase):
             for name in (*brand_assets.ROOT_ICONS, 'site.webmanifest', brand_assets.WORDMARK, 'sjekkpris-logo-f.png'):
                 target = out / ('assets' if name.startswith('sjekkpris-logo') else '') / name
                 self.assertEqual(target.read_bytes(), (brand_assets.SOURCE / name).read_bytes())
+            original = (brand_assets.SOURCE / brand_assets.WORDMARK).read_bytes()
+            negative = (out / 'assets' / brand_assets.DARK_WORDMARK).read_bytes()
+            self.assertEqual(negative, original.replace(b'fill="#17263b"', b'fill="#ffffff"', 1))
             brand_assets.write_brand_assets(out, '/preview/')
             manifest = json.loads((out / 'site.webmanifest').read_text())
             self.assertEqual(manifest['name'], 'SjekkPris')

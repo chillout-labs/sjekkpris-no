@@ -6,6 +6,7 @@ import shutil
 
 SOURCE = Path(__file__).resolve().parent / 'assets' / 'brand'
 WORDMARK = 'sjekkpris-logo-f.svg'
+DARK_WORDMARK = 'sjekkpris-logo-f-white.svg'
 ROOT_ICONS = ('favicon.ico', 'favicon.svg', 'favicon-32x32.png',
               'favicon-16x16.png', 'apple-touch-icon.png',
               'android-chrome-192x192.png', 'android-chrome-512x512.png')
@@ -14,7 +15,7 @@ ROOT_ICONS = ('favicon.ico', 'favicon.svg', 'favicon-32x32.png',
 def brand_link(base):
     base = escape(base, quote=True)
     return (f'<a class="sp-brand" href="{base}" aria-label="SjekkPris – forsiden">'
-            f'<img src="{base}assets/{WORDMARK}" width="174" height="43" alt="SjekkPris">'
+            f'<img src="{base}assets/{DARK_WORDMARK}" width="174" height="43" alt="SjekkPris">'
             '</a>')
 
 
@@ -34,6 +35,13 @@ def write_brand_assets(out, base):
     (out / 'assets').mkdir(parents=True, exist_ok=True)
     for name in (WORDMARK, 'sjekkpris-logo-f.png'):
         shutil.copyfile(SOURCE / name, out / 'assets' / name)
+    # Derive the owner-approved negative wordmark from the original geometry.
+    # The sole navy fill belongs to the lettering; do not recolour the icon.
+    original = (SOURCE / WORDMARK).read_bytes()
+    if original.count(b'fill="#17263b"') != 1:
+        raise ValueError('Unexpected original wordmark; review negative variant')
+    (out / 'assets' / DARK_WORDMARK).write_bytes(
+        original.replace(b'fill="#17263b"', b'fill="#ffffff"', 1))
     for name in ROOT_ICONS:
         shutil.copyfile(SOURCE / name, out / name)
     manifest = SOURCE / 'site.webmanifest'

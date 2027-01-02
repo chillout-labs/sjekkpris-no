@@ -170,6 +170,10 @@ def main():
                         page.get_by_role('button',name='Neste bilde',exact=True).click()
                         assert page.locator('.sp-image-dialog img').get_attribute('src')!=first_source
                         assert page.locator('.sp-image-controls [role=status]').inner_text()=='Bilde 2 av 2'
+                        page.keyboard.press('Home')
+                        assert page.locator('.sp-image-dialog img').get_attribute('src')==first_source
+                        page.keyboard.press('End')
+                        assert page.locator('.sp-image-controls [role=status]').inner_text()=='Bilde 2 av 2'
                         page.keyboard.press('ArrowLeft')
                         assert page.locator('.sp-image-dialog img').get_attribute('src')==first_source
                         page.screenshot(path=str(shots/f'product_zoom_{width}.png'))
@@ -177,7 +181,7 @@ def main():
                         assert not page.locator('.sp-image-dialog').is_visible()
                         assert page.locator('.sp-image-expand').evaluate('(e)=>document.activeElement===e')
                         page.locator('.sp-tabs a[href="#specifications"]').click()
-                        assert page.locator('.sp-tabs a[aria-current]').get_attribute('href')=='#specifications'
+                        page.locator('.sp-tabs a[href="#specifications"][aria-current]').wait_for()
                         assert page.locator('#specifications').evaluate('(e)=>document.activeElement===e')
                         page.locator('.sp-tabs a[href="#prices"]').click()
                         assert page.locator('.sp-image img:visible').evaluate('(e)=>e.complete&&e.naturalWidth>0')

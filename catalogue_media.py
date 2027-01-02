@@ -26,6 +26,10 @@ def public_image_url(value):
         return False
 
 
+PRODUCT_IMAGE_SIZES = ('(max-width: 767px) calc(100vw - 32px), (max-width: 999px) 46vw, '
+                       '(max-width: 1759px) 31vw, 560px')
+
+
 def image_markup(image, name, *, sizes, eager=False):
     if not isinstance(image, dict) or not public_image_url(image.get("url")):
         return ""
@@ -49,12 +53,23 @@ def category_markup(categories, *, full=False, show_primary=True):
     name = html.escape(primary.get("display_name") or primary.get("name") or "")
     result = f'<p class="sp-product-category">Kategori: {name}</p>' if show_primary else ""
     if full:
-        path = " › ".join(item.get("display_name") or item["name"] for item in primary.get("path", []))
-        result += f'<details><summary>Vis hele kategorien</summary><p>{html.escape(path)}</p>'
-        additional = [item for item in categories.get("additional", []) if item.get("active", True)]
+        path = " › ".join(item.get("display_name") or item["name"]
+                          for item in primary.get("path") or [primary])
+        seen = {primary.get("id") or name}
+        additional = []
+        for item in categories.get("additional") or []:
+            if not item or not item.get("active", True):
+                continue
+            label = html.escape(item.get("display_name") or item["name"])
+            key = item.get("id") or label
+            if key not in seen:
+                additional.append(label)
+                seen.add(key)
+        summary = 'Vis kategorier' if additional else 'Vis hele kategorien'
+        result += f'<details class="sp-category-details"><summary>{summary}</summary><p>{html.escape(path)}</p>'
         if additional:
             result += '<p>Også kategorisert som:</p><ul>' + ''.join(
-                f'<li>{html.escape(item.get("display_name") or item["name"])}</li>' for item in additional
+                f'<li>{label}</li>' for label in additional
             ) + '</ul>'
         result += '</details>'
     return result
