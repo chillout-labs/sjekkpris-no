@@ -10,7 +10,7 @@ import zlib
 from pathlib import Path
 from unittest.mock import patch
 
-from tools.daily_pages import unpack_presentation, reconcile_runs, extract_site, deployment_binding
+from tools.daily_pages import unpack_presentation, reconcile_runs, extract_site, deployment_history
 
 
 class DailyPagesTests(unittest.TestCase):
@@ -54,15 +54,15 @@ class DailyPagesTests(unittest.TestCase):
             self.assertEqual((Path(t)/'good/index.html').read_text(),'OK')
 
     def test_deployment_baseline_skips_only_this_runs_pending_environment(self):
-        rows=[{'id':2,'sha':'b'},{'id':1,'sha':'a'}]
+        rows=[{'id':2,'sha':'b'},{'id':1,'sha':'a','environment':'github-pages-routine'}]
         def api(path):
-            if '/statuses' not in path:return rows
+            if '/statuses' not in path:return rows if 'routine' in path else []
             if '/2/' in path:return [{'state':'in_progress','log_url':'https://github.com/chillout-labs/sjekkpris-no/actions/runs/20/job/1'}]
             return [{'state':'success','log_url':'https://github.com/chillout-labs/sjekkpris-no/actions/runs/10/job/1'}]
         with patch('tools.daily_pages.api',side_effect=api),patch.dict('os.environ',{'GITHUB_RUN_ID':'20'}):
-            self.assertEqual(deployment_binding(),(1,10,'a'))
+            self.assertEqual(next(deployment_history()),(1,10,'a','github-pages-routine',1))
         with patch('tools.daily_pages.api',side_effect=api),patch.dict('os.environ',{'GITHUB_RUN_ID':'21'}):
-            with self.assertRaisesRegex(ValueError,'deployment_active'):deployment_binding()
+            with self.assertRaisesRegex(ValueError,'deployment_active'):next(deployment_history())
 
     def test_manual_review_does_not_hide_failed_daily_run(self):
         failed = dict(id=10, event='schedule', head_branch='main',

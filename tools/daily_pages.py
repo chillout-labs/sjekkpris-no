@@ -116,10 +116,11 @@ def reconcile_runs(rows, current_id, reconciled_id=''):
         raise ValueError('previous_pages_run_needs_reconciliation')
 
 
-def deployment_binding():
+def deployment_history():
     rows = []
     for environment in ('github-pages','github-pages-routine'):
         rows.extend(api(f'repos/{REPO}/deployments?environment={environment}&per_page=30'))
+    found = False
     for dep in sorted(rows,key=lambda row:row['id'],reverse=True):
         statuses = api(f"repos/{REPO}/deployments/{dep['id']}/statuses?per_page=1")
         if not statuses:
@@ -130,12 +131,18 @@ def deployment_binding():
         state = statuses[0]['state']
         if state in {'queued', 'pending', 'in_progress'}:
             raise ValueError('deployment_active')
-        if state == 'success':
-            match = re.fullmatch(r'https://github.com/chillout-labs/sjekkpris-no/actions/runs/([0-9]+)(?:/job/[0-9]+)?', statuses[0].get('log_url', ''))
+        if state in {'failure', 'error'}:
+            continue
+        if state == 'success' or (found and state == 'inactive'):
+            match = re.fullmatch(r'https://github.com/chillout-labs/sjekkpris-no/actions/runs/([0-9]+)/job/([0-9]+)', statuses[0].get('log_url', ''))
             if not match:
                 raise ValueError('baseline_run_binding_missing')
-            return dep['id'], int(match[1]), dep['sha']
-    raise ValueError('baseline_deployment_missing')
+            found = True
+            yield dep['id'], int(match[1]), dep['sha'], dep['environment'], int(match[2])
+        else:
+            raise ValueError('deployment_state_unknown')
+    if not found:
+        raise ValueError('baseline_deployment_missing')
 
 
 def extract_site(tar_bytes, destination):
@@ -167,20 +174,105 @@ def extract_site(tar_bytes, destination):
         raise ValueError('baseline_incomplete')
 
 
-def download_baseline(root):
-    dep, run_id, sha = deployment_binding()
-    run = api(f'repos/{REPO}/actions/runs/{run_id}')
+def _read_outcome(artifacts, run, steps):
+    from tools.catalogue_outcome import VERSION
+    from tools.catalogue_content import digest
+    candidates = [a for a in artifacts if a['name'].startswith('catalogue-outcome-')]
+    if len(candidates) != 1 or steps.get('Retain verified catalogue outcome') != 'success':
+        raise ValueError('baseline_outcome_missing')
+    artifact = candidates[0]
+    if (artifact['expired'] or not 0 < artifact['size_in_bytes'] <= 65536
+            or artifact['workflow_run']['id'] != run['id']
+            or artifact['workflow_run']['head_sha'] != run['head_sha']):
+        raise ValueError('baseline_outcome_binding')
+    result = subprocess.run(['gh', 'api', f"repos/{REPO}/actions/artifacts/{artifact['id']}/zip"],
+                            capture_output=True, timeout=30)
+    raw = result.stdout
+    if (result.returncode or len(raw) != artifact['size_in_bytes']
+            or 'sha256:'+hashlib.sha256(raw).hexdigest() != artifact['digest']):
+        raise ValueError('baseline_outcome_digest')
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        if (archive.namelist() != ['catalogue-outcome.json']
+                or archive.getinfo('catalogue-outcome.json').file_size > 16384):
+            raise ValueError('baseline_outcome_layout')
+        wire = archive.read('catalogue-outcome.json')
+    doc = json.loads(wire)
+    hashes = {'signal_id', 'manifest_sha256', 'scope_sha256', 'payload_sha256',
+              'received_catalogue_version_sha256', 'served_catalogue_version_sha256',
+              'served_receipt_sha256', 'baseline_artifact_sha256', 'baseline_tree_sha256',
+              'baseline_receipt_sha256'}
+    ids = {'run_id', 'run_attempt', 'delivery_revision', 'baseline_deployment_id',
+           'baseline_run_id', 'baseline_artifact_id'}
+    if (set(doc) != hashes | ids | {'version', 'head_sha', 'pages_artifact_id', 'outcome'}
+            or any(not re.fullmatch('[0-9a-f]{64}', doc[k]) for k in hashes)
+            or any(type(doc[k]) is not int or doc[k] < 1 for k in ids)
+            or hashlib.sha256(wire).hexdigest() != digest(doc)
+            or doc['version'] != VERSION or doc['outcome'] != 'verified_noop'
+            or doc['pages_artifact_id'] is not None or doc['run_attempt'] != 1
+            or doc['run_id'] != run['id'] or doc['head_sha'] != run['head_sha']
+            or artifact['name'] != f"catalogue-outcome-{doc['signal_id']}-1"):
+        raise ValueError('baseline_outcome_invalid')
+    return doc
+
+
+def _deployment_evidence(entry):
+    dep, run_id, sha, environment, job_id = entry
+    prefix = f'repos/{REPO}/actions/runs/{run_id}'
+    run = api(prefix)
     if (run['status'] != 'completed' or run['conclusion'] != 'success'
-            or run['head_sha'] != sha or run['head_branch'] != 'main'):
+            or run['repository']['full_name'] != REPO or run['head_repository']['full_name'] != REPO
+            or run['id'] != run_id or run['head_sha'] != sha or run['head_branch'] != 'main'
+            or run['run_attempt'] != 1 or run['path'] != '.github/workflows/pages.yml'
+            or run['event'] not in ('schedule', 'workflow_dispatch')):
         raise ValueError('baseline_run_unverified')
-    rows = api(f'repos/{REPO}/actions/runs/{run_id}/artifacts?per_page=100')['artifacts']
+    response = api(prefix+'/jobs?filter=all&per_page=100')
+    jobs = response['jobs']
+    publishers = [j for j in jobs if j['name'] in ('daily-catalogue', 'publish-approved')]
+    daily = environment == 'github-pages-routine'
+    job_name = 'daily-catalogue' if daily else 'publish-approved'
+    if (response['total_count'] != len(jobs) or len(publishers) != 2
+            or {j['name'] for j in publishers} != {'daily-catalogue', 'publish-approved'}
+            or any(j['status'] != 'completed' or j['run_attempt'] != 1 or j['run_id'] != run_id
+                   or j['conclusion'] != ('success' if j['name'] == job_name else 'skipped')
+                   for j in publishers)):
+        raise ValueError('baseline_job_unverified')
+    job = next(j for j in publishers if j['name'] == job_name)
+    name = ('Publish fixed-scope catalogue through ordinary Pages' if daily
+            else 'Publish exactly the approved artifact')
+    steps = {s['name']: s['conclusion'] for s in job['steps']}
+    upload = 'Run actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9'
+    if (environment not in ('github-pages-routine', 'github-pages')
+            or job['id'] != job_id or steps.get(upload) != 'success'
+            or any(sum(s['name'] == key for s in job['steps']) != 1 for key in (name, upload))
+            or any(s['status'] != 'completed' for s in job['steps'])
+            or steps.get(name) not in ('success', 'skipped')):
+        raise ValueError('baseline_job_unverified')
+    result = api(prefix+'/artifacts?per_page=100')
+    rows = result['artifacts']
     matching = [a for a in rows if a['name'] == 'github-pages' and not a['expired']]
-    if len(matching) != 1:
+    if result['total_count'] != len(rows) or len(matching) != 1:
         raise ValueError('baseline_artifact_missing_or_ambiguous')
     artifact = matching[0]
     if (not 0 < artifact['size_in_bytes'] <= MAX or
-            not re.fullmatch(r'sha256:[a-f0-9]{64}', artifact.get('digest') or '')):
+            not re.fullmatch(r'sha256:[a-f0-9]{64}', artifact.get('digest') or '')
+            or artifact['workflow_run']['id'] != run_id or artifact['workflow_run']['head_sha'] != sha):
         raise ValueError('baseline_artifact_digest_missing')
+    if daily and sum(s['name'] == 'Verify served catalogue version' for s in job['steps']) != 1:
+        raise ValueError('baseline_job_unverified')
+    if steps[name] == 'success':
+        if daily and steps.get('Verify served catalogue version') != 'success':
+            raise ValueError('baseline_job_unverified')
+        return artifact, None
+    if not daily or steps.get('Verify served catalogue version') != 'skipped':
+        raise ValueError('baseline_job_unverified')
+    return artifact, _read_outcome(rows, run, steps)
+
+
+def download_baseline(root):
+    history = deployment_history()
+    entry = next(history)
+    dep, run_id = entry[:2]
+    artifact, proof = _deployment_evidence(entry)
     local = root / 'baseline.zip'
     with local.open('xb') as output:
         result = subprocess.run(['gh','api',f"repos/{REPO}/actions/artifacts/{artifact['id']}/zip"],
@@ -201,9 +293,33 @@ def download_baseline(root):
     print('daily_pages_phase=baseline_identity', flush=True)
     baseline(REPO, dep)
     print('daily_pages_phase=baseline_inventory', flush=True)
-    return {'deployment_id': dep, 'run_id': run_id, 'artifact_id': artifact['id'],
-            'artifact_sha256': artifact['digest'].removeprefix('sha256:'),
-            'tree': inventory(root/'baseline'), 'served_receipt': served}
+    from tools.catalogue_content import digest
+    tree = inventory(root/'baseline')
+    origin = dep
+    proofs = []
+    while proof is not None:
+        if (not served or proof['served_receipt_sha256'] != digest(served)
+                or proof['baseline_receipt_sha256'] != digest(served)
+                or proof['served_catalogue_version_sha256'] != served['catalogue_version_sha256']
+                or proof['payload_sha256'] != served['payload_sha256']
+                or proof['delivery_revision'] < served['delivery_revision']
+                or proof['baseline_tree_sha256'] != tree):
+            raise ValueError('baseline_outcome_mismatch')
+        proofs.append(proof)
+        previous = next(history, None)
+        if not previous or previous[0] >= origin:
+            raise ValueError('baseline_origin_missing')
+        origin, run_id = previous[:2]
+        artifact, proof = _deployment_evidence(previous)
+    sha = artifact['digest'].removeprefix('sha256:')
+    for proof in proofs:
+        if (proof['baseline_deployment_id'], proof['baseline_run_id'],
+                proof['baseline_artifact_id'], proof['baseline_artifact_sha256']) != (
+                origin, run_id, artifact['id'], sha):
+            raise ValueError('baseline_origin_mismatch')
+    return {'deployment_id': origin, 'run_id': run_id, 'artifact_id': artifact['id'],
+            'artifact_sha256': sha, 'tree': tree, 'served_receipt': served,
+            'latest_deployment_id': dep}
 
 
 def presentation_documents(scope_path):
@@ -397,7 +513,7 @@ def main():
     if sys.argv[1:] == ['recheck']:
         print('daily_pages_phase=recheck', flush=True)
         saved = json.loads((root/'release.json').read_text())
-        baseline(REPO,saved['baseline']['deployment_id'])
+        baseline(REPO,saved['baseline']['latest_deployment_id'])
         if read_served_receipt() != saved['baseline']['served_receipt']:
             raise ValueError('public_baseline_changed')
         _, meta = channel_receiver(root/'presentation/scope.json',root)()
